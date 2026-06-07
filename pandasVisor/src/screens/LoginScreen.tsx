@@ -26,7 +26,7 @@ export default function LoginScreen() {
       .then((userCredential) => {
         const user = userCredential.user;
         console.log("Usuário logado:", user.email);
-        navigation.navigate("Home");
+        navigation.navigate("Lista");
       })
       .catch((error) => {
         alert(`Erro ao fazer login: ${error.message}`);

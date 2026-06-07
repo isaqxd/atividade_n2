@@ -14,7 +14,7 @@ import {
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 
 import { auth } from "../services/firebase";
-import { saveUserFireStore } from '../services/userService';
+import { saveUser } from '../services/userService';
 import { User } from '../types/User';
 
 export default function RegisterScreen() {
@@ -25,7 +25,7 @@ export default function RegisterScreen() {
     const [senha, setSenha] = useState('');
     const [confirmarSenha, setConfirmarSenha] = useState('');
 
-    const saveUser = async () => {
+    const saveUserFunction = async () => {
         try {
             if (!nome.trim() || !email.trim() || !senha.trim()) {
                 alert("Preencha todos os campos!");
@@ -60,7 +60,7 @@ export default function RegisterScreen() {
                 createdAt: new Date(),
             };
 
-            await saveUserFireStore(newUser);
+            await saveUser(newUser);
 
             alert("Conta criada com sucesso!");
 
@@ -158,7 +158,7 @@ export default function RegisterScreen() {
 
                         <TouchableOpacity
                             style={styles.primaryButton}
-                            onPress={saveUser}
+                            onPress={saveUserFunction}
                             activeOpacity={0.85}
                         >
                             <Text style={styles.primaryButtonText}>
