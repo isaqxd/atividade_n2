@@ -5,6 +5,7 @@ export interface ShoppingItem {
     valorUnitario: number;
     quantidade: number;
     valorTotal: number;
+    checked?: boolean;
 }
 
 

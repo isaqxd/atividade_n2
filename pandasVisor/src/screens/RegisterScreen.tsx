@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation } from '@react-navigation/native';
 import {
     View,
     Text,
@@ -12,8 +12,7 @@ import {
 } from 'react-native';
 
 import { createUserWithEmailAndPassword } from 'firebase/auth';
-
-import { auth } from "../services/firebase";
+import { auth } from '../services/firebase';
 import { saveUser } from '../services/userService';
 import { User } from '../types/User';
 
@@ -24,26 +23,30 @@ export default function RegisterScreen() {
     const [email, setEmail] = useState('');
     const [senha, setSenha] = useState('');
     const [confirmarSenha, setConfirmarSenha] = useState('');
+    const [mostrarSenha, setMostrarSenha] = useState(false);
+    const [mostrarConfirmar, setMostrarConfirmar] = useState(false);
+
+    const senhasNaoCoincidem = confirmarSenha.length > 0 && senha !== confirmarSenha;
 
     const saveUserFunction = async () => {
         try {
             if (!nome.trim() || !email.trim() || !senha.trim()) {
-                alert("Preencha todos os campos!");
+                alert('Preencha todos os campos!');
                 return;
             }
 
             if (senha !== confirmarSenha) {
-                alert("As senhas não coincidem!");
+                alert('As senhas não coincidem!');
                 return;
             }
 
             if (senha.length < 6) {
-                alert("A senha deve ter pelo menos 6 caracteres");
+                alert('A senha deve ter pelo menos 6 caracteres');
                 return;
             }
 
-            if (!email.includes("@")) {
-                alert("Informe um email válido");
+            if (!email.includes('@')) {
+                alert('Informe um email válido');
                 return;
             }
 
@@ -62,25 +65,20 @@ export default function RegisterScreen() {
 
             await saveUser(newUser);
 
-            alert("Conta criada com sucesso!");
+            alert('Conta criada com sucesso!');
 
-            navigation.navigate("Login" as never);
-
+            navigation.navigate('Login' as never);
         } catch (error: any) {
-
             switch (error.code) {
-                case "auth/email-already-in-use":
-                    alert("Este email já está cadastrado.");
+                case 'auth/email-already-in-use':
+                    alert('Este email já está cadastrado.');
                     break;
-
-                case "auth/invalid-email":
-                    alert("Email inválido.");
+                case 'auth/invalid-email':
+                    alert('Email inválido.');
                     break;
-
-                case "auth/weak-password":
-                    alert("Senha muito fraca.");
+                case 'auth/weak-password':
+                    alert('Senha muito fraca.');
                     break;
-
                 default:
                     alert(`Erro ao criar conta: ${error.message}`);
             }
@@ -97,85 +95,138 @@ export default function RegisterScreen() {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
             >
-                <View style={styles.card}>
-                    <View style={styles.header}>
-                        <View style={styles.logoMark} />
-                        <Text style={styles.title}>Criar conta</Text>
-                        <Text style={styles.subtitle}>
-                            Preencha seus dados abaixo
+                {/* ── HEADER ── */}
+                <View style={styles.header}>
+                    {/* Decorative circles */}
+                    <View style={styles.circleTopRight} />
+                    <View style={styles.circleBottomLeft} />
+
+                    {/* Back button */}
+                    <TouchableOpacity
+                        style={styles.backButton}
+                        onPress={() => navigation.navigate('Login' as never)}
+                        activeOpacity={0.75}
+                    >
+                        <Text style={styles.backArrow}>←</Text>
+                        <Text style={styles.backText}>Voltar para login</Text>
+                    </TouchableOpacity>
+
+                    {/* Title block */}
+                    <View style={styles.headerTitleBlock}>
+                        <Text style={styles.headerTitle}>Criar conta</Text>
+                        <Text style={styles.headerSubtitle}>
+                            Preencha seus dados para começar
                         </Text>
                     </View>
+                </View>
 
-                    <View style={styles.form}>
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Nome</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Seu nome completo"
-                                placeholderTextColor="#9BB8B4"
-                                value={nome}
-                                onChangeText={setNome}
-                                autoCapitalize="words"
-                            />
-                        </View>
+                {/* ── BODY ── */}
+                <View style={styles.body}>
+                    {/* Nome completo */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Nome completo</Text>
+                        <TextInput
+                            style={styles.input}
+                            placeholder="Seu nome completo"
+                            placeholderTextColor="#A8C5B0"
+                            value={nome}
+                            onChangeText={setNome}
+                            autoCapitalize="words"
+                        />
+                    </View>
 
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Email</Text>
-                            <TextInput
-                                style={styles.input}
-                                placeholder="seu@email.com"
-                                placeholderTextColor="#9BB8B4"
-                                value={email}
-                                onChangeText={setEmail}
-                                keyboardType="email-address"
-                                autoCapitalize="none"
-                            />
-                        </View>
+                    {/* Email */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Email</Text>
+                        <TextInput
+                            style={styles.input}
+                            placeholder="seu@email.com"
+                            placeholderTextColor="#A8C5B0"
+                            value={email}
+                            onChangeText={setEmail}
+                            keyboardType="email-address"
+                            autoCapitalize="none"
+                        />
+                    </View>
 
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Senha</Text>
+                    {/* Senha */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Senha</Text>
+                        <View style={styles.inputRow}>
                             <TextInput
-                                style={styles.input}
+                                style={styles.inputFlex}
                                 placeholder="••••••••"
-                                placeholderTextColor="#9BB8B4"
+                                placeholderTextColor="#A8C5B0"
                                 value={senha}
                                 onChangeText={setSenha}
-                                secureTextEntry
+                                secureTextEntry={!mostrarSenha}
                             />
+                            <TouchableOpacity
+                                onPress={() => setMostrarSenha(v => !v)}
+                                style={styles.eyeButton}
+                                activeOpacity={0.7}
+                            >
+                                <Text style={styles.eyeIcon}>
+                                    {mostrarSenha ? '🙈' : '👁'}
+                                </Text>
+                            </TouchableOpacity>
                         </View>
+                    </View>
 
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Confirmar senha</Text>
+                    {/* Confirmar senha */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Confirmar senha</Text>
+                        <View
+                            style={[
+                                styles.inputRow,
+                                senhasNaoCoincidem && styles.inputRowError,
+                            ]}
+                        >
                             <TextInput
-                                style={styles.input}
+                                style={styles.inputFlex}
                                 placeholder="••••••••"
-                                placeholderTextColor="#9BB8B4"
+                                placeholderTextColor="#A8C5B0"
                                 value={confirmarSenha}
                                 onChangeText={setConfirmarSenha}
-                                secureTextEntry
+                                secureTextEntry={!mostrarConfirmar}
                             />
+                            <TouchableOpacity
+                                onPress={() => setMostrarConfirmar(v => !v)}
+                                style={styles.eyeButton}
+                                activeOpacity={0.7}
+                            >
+                                <Text style={styles.eyeIcon}>
+                                    {mostrarConfirmar ? '🙈' : '👁'}
+                                </Text>
+                            </TouchableOpacity>
                         </View>
-
-                        <TouchableOpacity
-                            style={styles.primaryButton}
-                            onPress={saveUserFunction}
-                            activeOpacity={0.85}
-                        >
-                            <Text style={styles.primaryButtonText}>
-                                Cadastrar
+                        {senhasNaoCoincidem && (
+                            <Text style={styles.errorText}>
+                                Senhas não coincidem
                             </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            style={styles.backButton}
-                            onPress={() => navigation.navigate("Login")}
-                            activeOpacity={0.7}
-                        >
-                            <Text style={styles.backButtonText}>
-                                Já tenho uma conta
-                            </Text>
-                        </TouchableOpacity>
+                        )}
                     </View>
+
+                    {/* Submit button */}
+                    <TouchableOpacity
+                        style={styles.primaryButton}
+                        onPress={saveUserFunction}
+                        activeOpacity={0.85}
+                    >
+                        <Text style={styles.primaryButtonText}>Criar conta</Text>
+                    </TouchableOpacity>
+
+                    {/* Login link */}
+                    <TouchableOpacity
+                        style={styles.loginLinkRow}
+                        onPress={() => navigation.navigate('Login' as never)}
+                        activeOpacity={0.7}
+                    >
+                        <Text style={styles.loginLinkText}>
+                            Já tem conta?{' '}
+                            <Text style={styles.loginLinkHighlight}>Entrar</Text>
+                        </Text>
+                    </TouchableOpacity>
                 </View>
             </ScrollView>
         </KeyboardAvoidingView>
@@ -183,90 +234,150 @@ export default function RegisterScreen() {
 }
 
 const styles = StyleSheet.create({
+    /* ── Layout root ── */
     container: {
         flex: 1,
-        backgroundColor: '#EEF6F5',
+        backgroundColor: '#F5FBF7',
     },
     scroll: {
         flexGrow: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingHorizontal: 24,
-        paddingVertical: 40,
     },
-    card: {
-        width: '100%',
-        maxWidth: 400,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 20,
-        paddingVertical: 40,
-        paddingHorizontal: 32,
-        shadowColor: '#3D9E93',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.10,
-        shadowRadius: 24,
-        elevation: 6,
-    },
+
+    /* ── Header ── */
     header: {
+        backgroundColor: '#1B4332',
+        paddingTop: Platform.OS === 'ios' ? 60 : 48,
+        paddingBottom: 36,
+        paddingHorizontal: 24,
+        overflow: 'hidden',
+    },
+    circleTopRight: {
+        position: 'absolute',
+        width: 160,
+        height: 160,
+        borderRadius: 80,
+        backgroundColor: '#2D6A4F',
+        top: -50,
+        right: -40,
+        opacity: 0.5,
+    },
+    circleBottomLeft: {
+        position: 'absolute',
+        width: 100,
+        height: 100,
+        borderRadius: 50,
+        backgroundColor: '#40916C',
+        bottom: -30,
+        left: -20,
+        opacity: 0.4,
+    },
+    backButton: {
+        flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 36,
-    },
-    logoMark: {
-        width: 48,
-        height: 48,
-        borderRadius: 14,
-        backgroundColor: '#4FBDAD',
-        marginBottom: 20,
-        opacity: 0.9,
-    },
-    title: {
-        fontSize: 26,
-        fontWeight: '700',
-        color: '#1A3532',
-        letterSpacing: -0.5,
-        marginBottom: 6,
-    },
-    subtitle: {
-        fontSize: 14,
-        color: '#6A9B95',
-        fontWeight: '400',
-        letterSpacing: 0.2,
-    },
-    form: {
-        gap: 16,
-    },
-    inputGroup: {
+        marginBottom: 28,
         gap: 6,
     },
-    label: {
-        fontSize: 13,
+    backArrow: {
+        color: '#74C69D',
+        fontSize: 18,
         fontWeight: '600',
-        color: '#2E6B63',
-        letterSpacing: 0.3,
+    },
+    backText: {
+        color: '#74C69D',
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    headerTitleBlock: {
+        gap: 6,
+    },
+    headerTitle: {
+        fontSize: 30,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        letterSpacing: -0.5,
+    },
+    headerSubtitle: {
+        fontSize: 14,
+        color: '#74C69D',
+        fontWeight: '400',
+    },
+
+    /* ── Body ── */
+    body: {
+        flex: 1,
+        backgroundColor: '#F5FBF7',
+        paddingHorizontal: 24,
+        paddingTop: 32,
+        paddingBottom: 40,
+        gap: 18,
+    },
+
+    /* ── Form fields ── */
+    inputGroup: {
+        gap: 7,
+    },
+    label: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: '#2D7A4F',
+        letterSpacing: 1.0,
         textTransform: 'uppercase',
     },
     input: {
-        height: 50,
-        borderWidth: 1.5,
-        borderColor: '#C8E3DF',
-        borderRadius: 12,
+        height: 52,
+        backgroundColor: '#E8F5EC',
+        borderRadius: 14,
         paddingHorizontal: 16,
         fontSize: 15,
-        color: '#1A3532',
-        backgroundColor: '#F5FAFA',
+        color: '#1B4332',
     },
+
+    /* Input with eye toggle */
+    inputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#E8F5EC',
+        borderRadius: 14,
+        height: 52,
+        paddingHorizontal: 16,
+    },
+    inputRowError: {
+        borderWidth: 1.5,
+        borderColor: '#E63946',
+    },
+    inputFlex: {
+        flex: 1,
+        fontSize: 15,
+        color: '#1B4332',
+    },
+    eyeButton: {
+        paddingLeft: 8,
+    },
+    eyeIcon: {
+        fontSize: 16,
+    },
+
+    /* Error hint */
+    errorText: {
+        fontSize: 12,
+        color: '#E63946',
+        fontWeight: '500',
+        marginTop: 2,
+    },
+
+    /* ── Primary button ── */
     primaryButton: {
         height: 52,
-        backgroundColor: '#4FBDAD',
-        borderRadius: 12,
+        backgroundColor: '#2D7A4F',
+        borderRadius: 16,
         justifyContent: 'center',
         alignItems: 'center',
-        marginTop: 8,
-        shadowColor: '#4FBDAD',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.30,
-        shadowRadius: 10,
-        elevation: 4,
+        marginTop: 6,
+        shadowColor: '#2D7A4F',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.35,
+        shadowRadius: 12,
+        elevation: 5,
     },
     primaryButtonText: {
         color: '#FFFFFF',
@@ -274,16 +385,19 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         letterSpacing: 0.4,
     },
-    backButton: {
-        height: 52,
-        justifyContent: 'center',
+
+    /* ── Login link ── */
+    loginLinkRow: {
         alignItems: 'center',
+        paddingVertical: 4,
     },
-    backButtonText: {
-        color: '#6A9B95',
+    loginLinkText: {
         fontSize: 14,
-        fontWeight: '500',
-        textDecorationLine: 'underline',
-        textDecorationColor: '#C8E3DF',
+        color: '#5A8A6A',
+        fontWeight: '400',
     },
-}); 
+    loginLinkHighlight: {
+        color: '#2D7A4F',
+        fontWeight: '700',
+    },
+});
