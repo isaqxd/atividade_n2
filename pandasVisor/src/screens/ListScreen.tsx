@@ -1,30 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigation } from "@react-navigation/native";
-import {
-    View,
-    Text,
-    Image,
-    TextInput,
-    TouchableOpacity,
-    StyleSheet,
-    KeyboardAvoidingView,
-    FlatList,
-    Platform,
-    Alert,
-    ActivityIndicator, // ADICIONADO para feedback visual
-} from 'react-native';
+import { View, Text, Image, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, FlatList, Platform, Alert, ActivityIndicator, Button } from 'react-native';
 import { saveShoppingItemSqLite } from '../services/shoppingItemService';
-import { getItems, deleteItem } from '../services/sqlite';
+import { getItems, deleteItem, updateItemPartial } from '../services/sqlite';
 import { auth } from '../services/firebase';
 import { ShoppingItem } from '../types/ShoppingItem';
 import { saveFullList } from '../services/shoppingItemList';
 
+import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+
 export default function AddItemScreen() {
     const navigation = useNavigation();
+    const cameraRef = useRef<CameraView>(null);
 
-    // Estado para controlar a visibilidade do formulário e carregamento da nuvem
+    // ---------------- CAMERA CONFIG ---------------------- //
+    const [facing, setFacing] = useState<CameraType>('back');
+    const [permission, requestPermission] = useCameraPermissions();
+    
+    // NOVO: Estado para controlar se a câmera está aberta/ativa na tela
+    const [isCameraOpen, setIsCameraOpen] = useState(false);
+
     const [showForm, setShowForm] = useState(false);
-    const [loadingCloud, setLoadingCloud] = useState(false); // ADICIONADO para feedback de loading
+    const [loadingCloud, setLoadingCloud] = useState(false);
+    const [editingId, setEditingId] = useState<number | null>(null);
 
     // Estados do Formulário
     const [nome, setNome] = useState('');
@@ -35,7 +33,6 @@ export default function AddItemScreen() {
     // Estado da Lista de Itens do SQLite
     const [itens, setItens] = useState<ShoppingItem[]>([]);
 
-    // Função para buscar itens do SQLite
     const carregarItensDoBanco = async () => {
         try {
             const dados = await getItems();
@@ -50,7 +47,36 @@ export default function AddItemScreen() {
         carregarItensDoBanco();
     }, []);
 
-    // Função para deletar um item
+    // Função modificada para fechar a câmera automaticamente após o clique
+    const handleTirarFoto = async () => {
+        if (cameraRef.current) {
+            try {
+                const options = { quality: 0.7, skipProcessing: false };
+                const foto = await cameraRef.current.takePictureAsync(options);
+                
+                if (foto && foto.uri) {
+                    setImagemUrl(foto.uri);
+                    setIsCameraOpen(false); // Fecha a câmera após tirar a foto
+                }
+            } catch (error) {
+                console.error("Erro ao tirar foto:", error);
+                Alert.alert("Erro", "Não foi possível capturar a foto.");
+            }
+        }
+    };
+
+    // Função auxiliar para lidar com a abertura da câmera (testando permissões)
+    const handleAbrirCamera = async () => {
+        if (!permission || !permission.granted) {
+            const resposta = await requestPermission();
+            if (!resposta.granted) {
+                Alert.alert("Permissão Negada", "Precisamos de acesso à câmera para tirar fotos dos produtos.");
+                return;
+            }
+        }
+        setIsCameraOpen(true);
+    };
+
     const handleDeletarItem = async (id: number) => {
         Alert.alert(
             "Remover Item",
@@ -69,7 +95,27 @@ export default function AddItemScreen() {
         );
     };
 
-    // Função para salvar o item
+    const handlePrepararEdicao = (item: ShoppingItem) => {
+        if (!item.id) return;
+
+        setEditingId(item.id);
+        setNome(item.nome);
+        setValorUnitario(item.valorUnitario.toString());
+        setQuantidade(item.quantidade.toString());
+        setImagemUrl(item.imageUrl || '');
+        setShowForm(true);
+    };
+
+    const resetForm = () => {
+        setNome('');
+        setValorUnitario('');
+        setQuantidade('');
+        setImagemUrl('');
+        setEditingId(null);
+        setIsCameraOpen(false); // Garante que feche ao cancelar
+        setShowForm(false);
+    };
+
     const saveItemFunction = async () => {
         try {
             if (!valorUnitario.trim() || !quantidade.trim() || !nome.trim()) {
@@ -92,28 +138,32 @@ export default function AddItemScreen() {
                 return;
             }
 
-            const newItem: ShoppingItem = {
-                nome,
-                imageUrl: imagemUrl.trim(),
-                valorUnitario: valor,
-                quantidade: qtd,
-                valorTotal: valor * qtd,
-            };
+            if (editingId !== null) {
+                await updateItemPartial(editingId, {
+                    nome,
+                    valorUnitario: valor,
+                    quantidade: qtd,
+                    valorTotal: valor * qtd,
+                    imageUrl: imagemUrl.trim()
+                });
+                Alert.alert("Sucesso", "Item updated com sucesso!");
+            } else {
+                const newItem: ShoppingItem = {
+                    nome,
+                    imageUrl: imagemUrl.trim(),
+                    valorUnitario: valor,
+                    quantidade: qtd,
+                    valorTotal: valor * qtd,
+                };
+                await saveShoppingItemSqLite(newItem);
+                Alert.alert("Sucesso", "Item adicionado com sucesso!");
+            }
 
-            await saveShoppingItemSqLite(newItem);
-            
-            // Feedback tátil/visual simples limpando campos e fechando
-            setNome('');
-            setValorUnitario('');
-            setQuantidade('');
-            setImagemUrl('');
-            setShowForm(false);
-
-            // Atualiza a listagem
+            resetForm();
             carregarItensDoBanco();
         } catch (error: any) {
             console.error(error);
-            Alert.alert("Erro", "Erro ao adicionar item!");
+            Alert.alert("Erro", "Erro ao salvar o item!");
         }
     }
 
@@ -130,29 +180,28 @@ export default function AddItemScreen() {
                 return;
             }
 
-            // Ativa o feedback visual de carregamento
             setLoadingCloud(true);
-
             await saveFullList(currentUser.uid, currentUser.email || '', itens, valorTotalGeral);
-
-            Alert.alert("Sucesso! 🎉", "Toda a sua lista foi salva na nuvem com segurança.");
+            Alert.alert("Sucesso!", "Toda a sua lista foi salva na nuvem com segurança.");
         } catch (error) {
             console.error("Erro ao salvar a lista", error);
             Alert.alert("Erro", "Falha ao enviar a lista para o Firebase.");
         } finally {
-            // Desativa o feedback visual independente de ter dado erro ou sucesso
             setLoadingCloud(false);
         }
     }
 
     const valorTotalGeral = itens.reduce((acumulador, item) => acumulador + item.valorTotal, 0);
 
+    function toggleCameraFacing() {
+        setFacing(current => (current === 'back' ? 'front' : 'back'));
+    }
+
     return (
         <KeyboardAvoidingView
             style={styles.container}
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-            {/* Lista Principal */}
             <FlatList
                 data={itens}
                 keyExtractor={(item) => item.id?.toString() || String(Math.random())}
@@ -160,7 +209,6 @@ export default function AddItemScreen() {
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
 
-                // Cabeçalho Único e Centralizado
                 ListHeaderComponent={
                     <View style={styles.header}>
                         <Image source={require("../img/red-panda-ai-seeklogo.png")} style={styles.logoMark} />
@@ -169,7 +217,6 @@ export default function AddItemScreen() {
                             Total Geral: R$ {valorTotalGeral.toFixed(2)}
                         </Text>
 
-                        {/* Botão de Nuvem posicionado de forma natural no topo, abaixo do valor */}
                         {itens.length > 0 && (
                             <TouchableOpacity
                                 style={[styles.cloudButton, loadingCloud && styles.cloudButtonDisabled]}
@@ -189,9 +236,16 @@ export default function AddItemScreen() {
                     </View>
                 }
 
-                // Renderização dos itens salvos
                 renderItem={({ item }) => (
                     <View style={styles.itemRow}>
+                        {item.imageUrl ? (
+                            <Image source={{ uri: item.imageUrl }} style={styles.itemThumbnail} />
+                        ) : (
+                            <View style={[styles.itemThumbnail, styles.itemThumbnailPlaceholder]}>
+                                <Text style={{fontSize: 10, color: '#A0C2BE'}}>S/ Foto</Text>
+                            </View>
+                        )}
+
                         <View style={styles.itemInfo}>
                             <Text style={styles.itemName}>{item.nome}</Text>
                             <Text style={styles.itemDetails}>
@@ -203,6 +257,11 @@ export default function AddItemScreen() {
                                 R$ {item.valorTotal.toFixed(2)}
                             </Text>
                             <TouchableOpacity
+                                style={[styles.deleteButton, { backgroundColor: '#E2F0FD' }]}
+                                onPress={() => handlePrepararEdicao(item)}>
+                                <Text style={[styles.deleteButtonText, { color: '#007AFF' }]}>✎</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
                                 style={styles.deleteButton}
                                 onPress={() => handleDeletarItem(item.id!)}
                             >
@@ -212,7 +271,6 @@ export default function AddItemScreen() {
                     </View>
                 )}
 
-                // Caso esteja vazio
                 ListEmptyComponent={
                     <View style={styles.emptyContainer}>
                         <Text style={styles.emptyText}>Sua lista está vazia.</Text>
@@ -220,7 +278,6 @@ export default function AddItemScreen() {
                     </View>
                 }
 
-                // Rodapé Dinâmico limpo e sem duplicações
                 ListFooterComponent={
                     <View style={{ marginTop: 16, marginBottom: 40 }}>
                         {!showForm ? (
@@ -234,11 +291,49 @@ export default function AddItemScreen() {
                         ) : (
                             <View style={styles.card}>
                                 <View style={styles.formHeaderRow}>
-                                    <Text style={styles.formCardTitle}>Novo Produto</Text>
-                                    <TouchableOpacity onPress={() => setShowForm(false)}>
+                                    <Text style={styles.formCardTitle}>
+                                        {editingId !== null ? "Editar Produto" : "Novo Produto"}
+                                    </Text>
+                                    <TouchableOpacity onPress={resetForm}>
                                         <Text style={styles.cancelText}>Cancelar</Text>
                                     </TouchableOpacity>
                                 </View>
+
+                                {/* MODIFICADO: Gerenciamento dinâmico entre Câmera Ativa, Preview ou Botão para Abrir */}
+                                {isCameraOpen ? (
+                                    <View style={styles.cameraContainer}>
+                                        <CameraView ref={cameraRef} style={styles.camera} facing={facing} />
+                                        <View style={styles.buttonContainer}>
+                                            <TouchableOpacity style={styles.button} onPress={toggleCameraFacing}>
+                                                <Text style={styles.text}>Inverter</Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity style={[styles.button, styles.captureButton]} onPress={handleTirarFoto}>
+                                                <Text style={styles.text}>Capturar</Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity style={[styles.button, { backgroundColor: '#D9534F' }]} onPress={() => setIsCameraOpen(false)}>
+                                                <Text style={styles.text}>Fechar</Text>
+                                            </TouchableOpacity>
+                                        </View>
+                                    </View>
+                                ) : imagemUrl ? (
+                                    <View style={styles.cameraContainer}>
+                                        <Image source={{ uri: imagemUrl }} style={{ flex: 1 }} />
+                                        <TouchableOpacity 
+                                            style={[styles.button, { position: 'absolute', bottom: 12, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.7)' }]} 
+                                            onPress={handleAbrirCamera}
+                                        >
+                                            <Text style={styles.text}>🔄 Tirar Outra Foto</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    // NOVO: Este botão aparece no lugar da câmera quando ela está fechada e sem foto anexada
+                                    <TouchableOpacity 
+                                        style={styles.triggerCameraButton} 
+                                        onPress={handleAbrirCamera}
+                                    >
+                                        <Text style={styles.triggerCameraButtonText}>📷 Tirar Foto do Produto</Text>
+                                    </TouchableOpacity>
+                                )}
 
                                 <View style={styles.form}>
                                     <View style={styles.inputGroup}>
@@ -274,12 +369,12 @@ export default function AddItemScreen() {
                                     </View>
 
                                     <TouchableOpacity
-                                        style={styles.primaryButton}
+                                        style={[styles.primaryButton, editingId !== null && { backgroundColor: '#4FBDAD' }]}
                                         onPress={saveItemFunction}
                                         activeOpacity={0.85}
                                     >
                                         <Text style={styles.primaryButtonText}>
-                                            Salvar no SQLite
+                                            {editingId !== null ? "Salvar Alterações" : "Salvar"}
                                         </Text>
                                     </TouchableOpacity>
                                 </View>
@@ -296,6 +391,58 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#EEF6F5',
+    },
+    cameraContainer: {
+        height: 220,
+        borderRadius: 12,
+        overflow: 'hidden',
+        marginBottom: 16,
+        position: 'relative',
+        backgroundColor: '#000',
+    },
+    camera: {
+        flex: 1,
+    },
+    // NOVO: Estilo para o botão que abre a câmera
+    triggerCameraButton: {
+        height: 80,
+        backgroundColor: '#F5FAFA',
+        borderWidth: 1.5,
+        borderColor: '#C8E3DF',
+        borderRadius: 12,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: 16,
+        borderStyle: 'dashed'
+    },
+    triggerCameraButtonText: {
+        color: '#2E6B63',
+        fontSize: 14,
+        fontWeight: '600',
+    },
+    buttonContainer: {
+        position: 'absolute',
+        bottom: 12,
+        left: 0,
+        right: 0,
+        flexDirection: 'row',
+        justifyContent: 'space-around',
+        alignItems: 'center',
+        paddingHorizontal: 10,
+    },
+    button: {
+        backgroundColor: 'rgba(0, 0, 0, 0.6)',
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 20,
+    },
+    captureButton: {
+        backgroundColor: '#4FBDAD',
+    },
+    text: {
+        fontSize: 12,
+        fontWeight: 'bold',
+        color: 'white',
     },
     scroll: {
         flexGrow: 1,
@@ -418,12 +565,25 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         backgroundColor: '#FFFFFF',
-        paddingHorizontal: 18,
-        paddingVertical: 14,
+        paddingHorizontal: 12,
+        paddingVertical: 12,
         borderRadius: 12,
         marginBottom: 8,
         borderWidth: 1,
         borderColor: '#E6F2F0',
+    },
+    itemThumbnail: {
+        width: 44,
+        height: 44,
+        borderRadius: 8,
+        marginRight: 12,
+        backgroundColor: '#F5FAFA',
+    },
+    itemThumbnailPlaceholder: {
+        borderWidth: 1,
+        borderColor: '#C8E3DF',
+        justifyContent: 'center',
+        alignItems: 'center',
     },
     itemInfo: {
         flex: 1,
@@ -441,12 +601,13 @@ const styles = StyleSheet.create({
     itemActionContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
+        gap: 8,
     },
     itemTotal: {
         fontSize: 14,
         fontWeight: '700',
         color: '#2E6B63',
+        marginRight: 4,
     },
     deleteButton: {
         padding: 6,

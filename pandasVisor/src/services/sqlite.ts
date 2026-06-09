@@ -13,14 +13,13 @@ export async function initializeDatabase() {
     try {
         const database = await getDatabase();
 
-        // Deixando a query em uma única linha limpa para evitar erros de finalização de comando
         const createTableQuery = `CREATE TABLE IF NOT EXISTS shopping_items (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, imageUrl TEXT, valorUnitario REAL NOT NULL, quantidade INTEGER NOT NULL, valorTotal REAL NOT NULL);`;
         
         await database.execAsync(createTableQuery);
         console.log("Banco de dados inicializado com sucesso!");
     } catch (error) {
         console.error("Erro detalhado ao inicializar o banco:", error);
-        throw error; // Repassa o erro para o App.tsx saber
+        throw error;
     }
 }
 
@@ -44,6 +43,31 @@ export async function addItem(
 export async function getItems() {
     const database = await getDatabase();
     return await database.getAllAsync(`SELECT * FROM shopping_items;`);
+}
+
+interface UpdateFields {
+    nome?: string;
+    imageUrl?: string;
+    valorUnitario?: number;
+    quantidade?: number;
+    valorTotal?: number;
+}
+
+export async function updateItemPartial(id: number, fields: UpdateFields) {
+    const database = await getDatabase();    
+    const keys = Object.keys(fields);
+
+    if (keys.length === 0) return;
+
+    const setClause = keys.map(key => `${key} = ?`).join(", ");
+    const values = Object.values(fields);
+    
+    values.push(id);
+
+    await database.runAsync(
+        `UPDATE shopping_items SET ${setClause} WHERE id = ?;`,
+        values
+    );    
 }
 
 export async function deleteItem(id: number) {
