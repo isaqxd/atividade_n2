@@ -7,43 +7,72 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  Image,
+  ActivityIndicator,
+  Alert
 } from 'react-native';
 import { signInWithEmailAndPassword } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
+import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { auth } from "../services/firebase";
+import { RootStackParamList } from "../navigation/types";
+import { Feather } from "@expo/vector-icons";
+
+type NavigationProp = NativeStackNavigationProp<RootStackParamList, "Login">;
 
 export default function LoginScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NavigationProp>();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const handleLogin = () => {
     if (!email.trim() || !password.trim()) {
-      alert("Preencha todos os campos!");
+      Alert.alert("Atenção", "Preencha todos os campos!");
       return;
     }
-    signInWithEmailAndPassword(auth, email, password)
+    setLoading(true);
+    signInWithEmailAndPassword(auth, email.trim(), password)
       .then((userCredential) => {
-        const user = userCredential.user;
-        console.log("Usuário logado:", user.email);
-        navigation.navigate("Lista");
+        setLoading(false);
+        console.log("Usuário logado:", userCredential.user.email);
+        navigation.replace("Home");
       })
       .catch((error) => {
-        alert(`Erro ao fazer login: ${error.message}`);
+        setLoading(false);
+        console.error("Erro no login:", error);
+        let errorMsg = "Erro ao fazer login. Verifique seus dados.";
+        if (error.code === "auth/user-not-found" || error.code === "auth/wrong-password" || error.code === "auth/invalid-credential") {
+          errorMsg = "E-mail ou senha incorretos.";
+        } else if (error.code === "auth/invalid-email") {
+          errorMsg = "Formato de e-mail inválido.";
+        }
+        Alert.alert("Erro", errorMsg);
       });
   };
 
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.card}>
-        <View style={styles.header}>
-          <View style={styles.logoMark} />
-          <Text style={styles.title}>Bem-vindo</Text>
-          <Text style={styles.subtitle}>Acesse sua conta</Text>
+      <View style={styles.topHeader}>
+        <View style={styles.logoBg}>
+          <Image
+            source={require("../img/red-panda-ai-seeklogo.png")}
+            style={styles.logo}
+          />
         </View>
+        <Text style={styles.brandTitle}>
+          Pandas<Text style={styles.brandAccent}>Vision</Text>
+        </Text>
+        <Text style={styles.brandSubtitle}>LISTAINTELIGENTE</Text>
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.title}>Bem-vindo!</Text>
+        <Text style={styles.subtitle}>Entre para gerenciar suas compras</Text>
 
         <View style={styles.form}>
           <View style={styles.inputGroup}>
@@ -51,7 +80,7 @@ export default function LoginScreen() {
             <TextInput
               style={styles.input}
               placeholder="seu@email.com"
-              placeholderTextColor="#9BB8B4"
+              placeholderTextColor="#8FAF97"
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -61,33 +90,63 @@ export default function LoginScreen() {
 
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Senha</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="••••••••"
-              placeholderTextColor="#9BB8B4"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
+            <View style={styles.passwordContainer}>
+              <TextInput
+                style={styles.passwordInput}
+                placeholder="••••••••"
+                placeholderTextColor="#8FAF97"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={!showPassword}
+              />
+              <TouchableOpacity
+                onPress={() => setShowPassword(!showPassword)}
+                style={styles.eyeBtn}
+                activeOpacity={0.7}
+              >
+                <Feather
+                  name={showPassword ? "eye" : "eye-off"}
+                  size={18}
+                  color="#5A7A65"
+                />
+              </TouchableOpacity>
+            </View>
           </View>
 
-          <TouchableOpacity style={styles.primaryButton} onPress={handleLogin} activeOpacity={0.85}>
-            <Text style={styles.primaryButtonText}>Entrar</Text>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            onPress={handleLogin}
+            disabled={loading}
+            activeOpacity={0.85}
+          >
+            {loading ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={styles.primaryButtonText}>Entrar</Text>
+            )}
           </TouchableOpacity>
 
           <View style={styles.divider}>
             <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>ou</Text>
+            <Text style={styles.dividerText}>ou continue com</Text>
             <View style={styles.dividerLine} />
           </View>
 
           <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={() => navigation.navigate("Cadastro")}
-            activeOpacity={0.75}
+            style={styles.googleButton}
+            activeOpacity={0.8}
+            onPress={() => Alert.alert("Aviso", "Login com Google não configurado para ambiente local.")}
           >
-            <Text style={styles.secondaryButtonText}>Criar conta</Text>
+            <Feather name="chrome" size={16} color="#1A2E1F" style={{ marginRight: 8 }} />
+            <Text style={styles.googleButtonText}>Entrar com Google</Text>
           </TouchableOpacity>
+
+          <View style={styles.registerContainer}>
+            <Text style={styles.registerText}>Não tem conta? </Text>
+            <TouchableOpacity onPress={() => navigation.navigate("Cadastro")}>
+              <Text style={styles.registerLink}>Cadastre-se</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
     </KeyboardAvoidingView>
@@ -97,48 +156,69 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#EEF6F5',
+    backgroundColor: '#0D1F16', // Sleek dark forest green base
     justifyContent: 'center',
-    alignItems: 'center',
     paddingHorizontal: 24,
   },
-  card: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingVertical: 40,
-    paddingHorizontal: 32,
-    shadowColor: '#3D9E93',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.10,
-    shadowRadius: 24,
-    elevation: 6,
-  },
-  header: {
+  topHeader: {
     alignItems: 'center',
-    marginBottom: 36,
+    marginBottom: 28,
   },
-  logoMark: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#4FBDAD',
-    marginBottom: 20,
-    opacity: 0.9,
+  logoBg: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  logo: {
+    width: 65,
+    height: 65,
+    borderRadius: 12,
+  },
+  brandTitle: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#FFFFFF',
+    letterSpacing: -0.5,
+  },
+  brandAccent: {
+    color: '#74C69D',
+  },
+  brandSubtitle: {
+    fontSize: 11,
+    color: '#74C69D',
+    letterSpacing: 3,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  card: {
+    backgroundColor: '#F5FBF7', // Light soft mint-tinted white
+    borderRadius: 36,
+    paddingVertical: 32,
+    paddingHorizontal: 24,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.35,
+    shadowRadius: 28,
+    elevation: 8,
   },
   title: {
-    fontSize: 26,
-    fontWeight: '700',
-    color: '#1A3532',
-    letterSpacing: -0.5,
-    marginBottom: 6,
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#1A2E1F',
+    textAlign: 'center',
+    marginBottom: 4,
   },
   subtitle: {
-    fontSize: 14,
-    color: '#6A9B95',
-    fontWeight: '400',
-    letterSpacing: 0.2,
+    fontSize: 13,
+    color: '#5A7A65',
+    textAlign: 'center',
+    marginBottom: 24,
   },
   form: {
     gap: 16,
@@ -147,69 +227,107 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#2E6B63',
-    letterSpacing: 0.3,
+    fontSize: 10,
+    fontWeight: 'bold',
+    color: '#2D7A4F',
     textTransform: 'uppercase',
+    letterSpacing: 1,
   },
   input: {
-    height: 50,
-    borderWidth: 1.5,
-    borderColor: '#C8E3DF',
-    borderRadius: 12,
+    height: 48,
+    borderRadius: 14,
     paddingHorizontal: 16,
-    fontSize: 15,
-    color: '#1A3532',
-    backgroundColor: '#F5FAFA',
+    fontSize: 14,
+    color: '#1A2E1F',
+    backgroundColor: '#E8F5EC',
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  passwordContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5EC',
+    borderRadius: 14,
+    height: 48,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingHorizontal: 16,
+    fontSize: 14,
+    color: '#1A2E1F',
+    height: '100%',
+  },
+  eyeBtn: {
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+    height: '100%',
   },
   primaryButton: {
     height: 52,
-    backgroundColor: '#4FBDAD',
-    borderRadius: 12,
+    backgroundColor: '#2D7A4F',
+    borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 8,
-    shadowColor: '#4FBDAD',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.30,
-    shadowRadius: 10,
+    marginTop: 12,
+    shadowColor: '#2D7A4F',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
     elevation: 4,
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0.4,
+    fontSize: 15,
+    fontWeight: 'bold',
+    letterSpacing: 0.5,
   },
   divider: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginVertical: 4,
+    marginVertical: 12,
   },
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#D8EDEB',
+    backgroundColor: '#D8F3DC',
   },
   dividerText: {
-    fontSize: 13,
-    color: '#9BB8B4',
-    fontWeight: '500',
+    fontSize: 11,
+    color: '#8FAF97',
+    paddingHorizontal: 12,
   },
-  secondaryButton: {
-    height: 52,
-    borderWidth: 1.5,
-    borderColor: '#4FBDAD',
-    borderRadius: 12,
+  googleButton: {
+    height: 48,
+    borderWidth: 1,
+    borderColor: '#D8F3DC',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 1,
   },
-  secondaryButtonText: {
-    color: '#4FBDAD',
-    fontSize: 16,
+  googleButtonText: {
+    color: '#1A2E1F',
+    fontSize: 14,
     fontWeight: '600',
-    letterSpacing: 0.3,
+  },
+  registerContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginTop: 16,
+  },
+  registerText: {
+    color: '#5A7A65',
+    fontSize: 13,
+  },
+  registerLink: {
+    color: '#2D7A4F',
+    fontWeight: 'bold',
+    fontSize: 13,
   },
 });

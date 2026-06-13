@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, FlatList, StyleSheet, Button } from 'react-native';
-import { getItems, deleteItem } from '../services/sqlite'; // Ajuste o caminho
+import { getAllItems, deleteItemFromList } from '../services/sqlite'; // Ajuste o caminho
 import { ShoppingItem } from '../types/ShoppingItem';
 
 export default function ListarItensScreen() {
@@ -9,7 +9,7 @@ export default function ListarItensScreen() {
     // Função que busca os dados do SQLite
     const carregarItens = async () => {
         try {
-            const dados = await getItems();
+            const dados = await getAllItems();
             // O expo-sqlite retorna um array de objetos com as colunas da tabela
             setItens(dados as ShoppingItem[]);
         } catch (error) {
@@ -23,7 +23,7 @@ export default function ListarItensScreen() {
     }, []);
 
     const handleDeletar = async (id: number) => {
-        await deleteItem(id);
+        await deleteItemFromList(id);
         carregarItens(); // Atualiza a lista após deletar
     };
 

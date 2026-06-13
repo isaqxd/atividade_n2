@@ -1,76 +1,313 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigation } from "@react-navigation/native";
-import { View, Text, Image, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, FlatList, Platform, Alert, ActivityIndicator, Button } from 'react-native';
-import { saveShoppingItemSqLite } from '../services/shoppingItemService';
-import { getItems, deleteItem, updateItemPartial } from '../services/sqlite';
-import { auth } from '../services/firebase';
-import { ShoppingItem } from '../types/ShoppingItem';
-import { saveFullList } from '../services/shoppingItemList';
-
+import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import {
+    View,
+    Text,
+    Image,
+    TextInput,
+    TouchableOpacity,
+    StyleSheet,
+    KeyboardAvoidingView,
+    FlatList,
+    Platform,
+    Alert,
+    ActivityIndicator,
+    Modal,
+    SafeAreaView
+} from 'react-native';
 import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+import MlkitOcr from 'rn-mlkit-ocr';
+import { Feather } from "@expo/vector-icons";
+
+import { getListById, getItemsByList, addItemToList, updateItemInList, deleteItemFromList } from '../services/sqlite';
+import { ShoppingItem } from '../types/ShoppingItem';
+import { RootStackParamList } from '../navigation/types';
+
+// Mock product database for OCR simulation fallback (simulates AI recognition)
+const PRODUCTS = [
+    { name: "Leite Integral Itambé 1L", price: 4.99 },
+    { name: "Pão de Forma Integral Seven Boys", price: 8.50 },
+    { name: "Arroz Branco Tio João 5kg", price: 22.90 },
+    { name: "Feijão Carioca Camil 1kg", price: 9.75 },
+    { name: "Frango Inteiro Resfriado", price: 28.90 },
+    { name: "Óleo de Soja Liza 900ml", price: 7.49 },
+    { name: "Macarrão Espaguete Barilla 500g", price: 6.29 },
+    { name: "Molho de Tomate Pomarola 340g", price: 3.99 },
+    { name: "Queijo Mussarela Fatiado 500g", price: 19.90 },
+    { name: "Iogurte Natural Nestlé 170g", price: 2.89 },
+    { name: "Sabão em Pó OMO 1kg", price: 14.90 },
+    { name: "Shampoo Pantene Hidratação 400ml", price: 18.90 },
+    { name: "Desodorante Rexona Men 150ml", price: 12.50 },
+    { name: "Café Pilão Extra Forte 500g", price: 16.90 },
+    { name: "Açúcar Refinado União 1kg", price: 4.89 },
+    { name: "Biscoito Oreo 130g", price: 5.49 },
+    { name: "Refrigerante Coca-Cola 2L", price: 9.99 },
+    { name: "Detergente Ypê Neutro 500ml", price: 2.99 },
+    { name: "Farinha de Trigo Dona Benta 1kg", price: 5.75 },
+    { name: "Manteiga President com Sal 200g", price: 11.90 },
+];
+
+type ListScreenRouteProp = RouteProp<RootStackParamList, "Lista">;
 
 export default function AddItemScreen() {
     const navigation = useNavigation();
+    const route = useRoute<ListScreenRouteProp>();
+    const { listId } = route.params;
+
     const cameraRef = useRef<CameraView>(null);
 
-    // ---------------- CAMERA CONFIG ---------------------- //
+    // ---------------- STATE CONFIG ---------------------- //
+    const [listName, setListName] = useState('');
+    const [itens, setItens] = useState<ShoppingItem[]>([]);
+    
     const [facing, setFacing] = useState<CameraType>('back');
     const [permission, requestPermission] = useCameraPermissions();
     
-    // NOVO: Estado para controlar se a câmera está aberta/ativa na tela
     const [isCameraOpen, setIsCameraOpen] = useState(false);
-
+    const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [showForm, setShowForm] = useState(false);
-    const [loadingCloud, setLoadingCloud] = useState(false);
+    
     const [editingId, setEditingId] = useState<number | null>(null);
+    const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
 
-    // Estados do Formulário
+    // Form fields
     const [nome, setNome] = useState('');
     const [valorUnitario, setValorUnitario] = useState('');
-    const [quantidade, setQuantidade] = useState('');
+    const [quantidade, setQuantidade] = useState('1');
     const [imagemUrl, setImagemUrl] = useState('');
 
-    // Estado da Lista de Itens do SQLite
-    const [itens, setItens] = useState<ShoppingItem[]>([]);
-
-    const carregarItensDoBanco = async () => {
+    const carregarDadosDaLista = async () => {
         try {
-            const dados = await getItems();
+            // Load list details
+            const listInfo = await getListById(listId);
+            if (listInfo) {
+                setListName(listInfo.nome);
+            }
+            // Load items
+            const dados = await getItemsByList(listId);
             setItens(dados as ShoppingItem[]);
         } catch (error) {
-            console.error("Erro ao carregar itens:", error);
-            Alert.alert("Erro", "Não foi possível carregar a lista de compras.");
+            console.error("Erro ao carregar dados da lista:", error);
+            Alert.alert("Erro", "Não foi possível carregar os itens desta lista.");
         }
     };
 
     useEffect(() => {
-        carregarItensDoBanco();
-    }, []);
+        carregarDadosDaLista();
+    }, [listId]);
 
-    // Função modificada para fechar a câmera automaticamente após o clique
+    // OCR Parser Logic
+    const parseOCRResult = (ocrResult: any) => {
+        let name = '';
+        let price = 0;
+        const lines: string[] = [];
+
+        // Support both old array representation or new OcrResult object containing blocks
+        const blocks = Array.isArray(ocrResult) ? ocrResult : (ocrResult?.blocks || []);
+
+        if (blocks && Array.isArray(blocks)) {
+            for (const block of blocks) {
+                if (block.lines && Array.isArray(block.lines)) {
+                    for (const line of block.lines) {
+                        if (line.text) lines.push(line.text.trim());
+                    }
+                } else if (block.text) {
+                    lines.push(block.text.trim());
+                }
+            }
+        }
+
+        console.log("OCR Extracted lines:", lines);
+
+        // 1. EXTRACT PRICE
+        // Heuristic A: standard format like "R$ 5,99", "120.50", "R$1,39"
+        const priceRegex = /(?:R\$?\s*|\$\s*)?(\d+[\.,]\d{2})/i;
+        for (const line of lines) {
+            const match = line.match(priceRegex);
+            if (match) {
+                const parsedPrice = parseFloat(match[1].replace(',', '.'));
+                if (parsedPrice > 0) {
+                    price = parsedPrice;
+                    break;
+                }
+            }
+        }
+
+        // Heuristic B: space-separated cents like "R$1 39"
+        if (price === 0) {
+            const spacePriceRegex = /(?:R\$?\s*|\$\s*)?(\d+)\s+(\d{2})\b/i;
+            for (const line of lines) {
+                const match = line.match(spacePriceRegex);
+                if (match) {
+                    const parsedPrice = parseFloat(`${match[1]}.${match[2]}`);
+                    if (parsedPrice > 0) {
+                        price = parsedPrice;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Heuristic C: split line cents where lines[i] is integer and lines[i+1] is 2-digit cents
+        if (price === 0) {
+            for (let i = 0; i < lines.length - 1; i++) {
+                const line = lines[i].trim();
+                const nextLine = lines[i+1].trim();
+                if (/^\d+$/.test(line) && /^\d{2}$/.test(nextLine)) {
+                    const parsedPrice = parseFloat(`${line}.${nextLine}`);
+                    if (parsedPrice > 0) {
+                        price = parsedPrice;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. EXTRACT PRODUCT NAME
+        // Typical words in browser interface, google searches, or price tag labels that are not the product name
+        const ignoreWords = [
+            "oferta", "r$", "unid", "unidade", "litro", "gôndola", "medida", 
+            "compartilhar", "salvar", "acessar", "imagem", "imagens", "direitos", 
+            "autorais", "saiba", "mais", "visual", "super", "perfis", "datacaixa", 
+            "google", "pesquisa", "buscar", "pesquisar", "lote", "validade", 
+            "fabricação", "fab", "val", "código", "barras", "ean", "produto", 
+            "total", "subtotal", "preço", "valor", "site", "web", "internet", 
+            "http", "https", "www", "canal", "channel", "ofertas", "datacabxa",
+            "detalhe", "etiqueta", "etiquetas", "porta", "perfil", "gôndolas",
+            "compartilhe", "de", "com", "por", "para"
+        ];
+
+        // Lines containing these symbols are typical noise (e.g. coordinates, search queries)
+        const noiseSymbols = ["°c", "&", "?", "=", "|", "<", ">", "@", "channel="];
+
+        const isCandidate = (line: string) => {
+            const lower = line.toLowerCase().trim();
+            
+            // Check length
+            if (lower.length <= 2) return false;
+            
+            // Must not be a pure number
+            if (/^\d+$/.test(lower)) return false;
+            
+            // Must not be a price
+            if (priceRegex.test(line)) return false;
+            
+            // Must not contain noise symbols
+            if (noiseSymbols.some(sym => lower.includes(sym))) return false;
+            
+            // Must not be an ignore word exactly
+            if (ignoreWords.includes(lower)) return false;
+            
+            // Should not start with generic metadata or match common ignore word phrases
+            const words = lower.split(/\s+/);
+            if (words.length > 0 && ignoreWords.includes(words[0])) {
+                if (words.length > 1 && ["de", "com", "por", "para"].includes(words[1])) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+
+        const candidates: { text: string; index: number }[] = [];
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (isCandidate(line)) {
+                candidates.push({ text: line.trim(), index: i });
+            }
+        }
+
+        console.log("OCR Candidate lines:", candidates.map(c => c.text));
+
+        // Group adjacent candidates to form full names
+        if (candidates.length > 0) {
+            let mergedName = candidates[0].text;
+            let lastIndex = candidates[0].index;
+            
+            for (let k = 1; k < candidates.length; k++) {
+                // If the next candidate is adjacent or separated by at most 1 element
+                if (candidates[k].index - lastIndex <= 2) {
+                    mergedName += " " + candidates[k].text;
+                    lastIndex = candidates[k].index;
+                } else {
+                    break;
+                }
+            }
+            name = mergedName;
+        }
+
+        // Clean up spaces
+        name = name.replace(/\s+/g, " ").trim();
+
+        // Fallback: If no candidate name was identified, use the first non-numeric line
+        if (!name) {
+            for (const line of lines) {
+                if (line.length > 2 && !/^\d+$/.test(line) && !priceRegex.test(line)) {
+                    name = line;
+                    break;
+                }
+            }
+        }
+
+        return {
+            nome: name || "Produto Reconhecido",
+            valorUnitario: price || 0
+        };
+    };
+
+    // Capture and OCR integration
     const handleTirarFoto = async () => {
         if (cameraRef.current) {
             try {
-                const options = { quality: 0.7, skipProcessing: false };
+                const options = { quality: 0.6, skipProcessing: false };
                 const foto = await cameraRef.current.takePictureAsync(options);
                 
                 if (foto && foto.uri) {
                     setImagemUrl(foto.uri);
-                    setIsCameraOpen(false); // Fecha a câmera após tirar a foto
+                    setIsCameraOpen(false);
+                    setIsAnalyzing(true);
+
+                    // Execute OCR process
+                    setTimeout(async () => {
+                        try {
+                            const ocrResult = await MlkitOcr.recognizeText(foto.uri);
+                            if (ocrResult && (Array.isArray(ocrResult) ? ocrResult.length > 0 : !!ocrResult.blocks)) {
+                                const parsed = parseOCRResult(ocrResult);
+                                setNome(parsed.nome);
+                                setValorUnitario(parsed.valorUnitario.toString());
+                            } else {
+                                throw new Error("Texto não detectado na imagem");
+                            }
+                        } catch (ocrError) {
+                            console.warn("OCR falhou, aplicando fallback de simulação:", ocrError);
+                            // Fallback simulation (for simulators and web)
+                            const randomProduct = PRODUCTS[Math.floor(Math.random() * PRODUCTS.length)];
+                            setNome(randomProduct.name);
+                            setValorUnitario(randomProduct.price.toString());
+                            
+                            Alert.alert(
+                                "Simulação de OCR",
+                                `O processamento de OCR real falhou ou não é suportado neste ambiente (simulador).\n\nMock gerado:\nProduto: ${randomProduct.name}\nValor: R$ ${randomProduct.price.toFixed(2)}`
+                            );
+                        } finally {
+                            setIsAnalyzing(false);
+                            setShowForm(true);
+                        }
+                    }, 1500); // Visual duration for "Analisando..." state
                 }
             } catch (error) {
                 console.error("Erro ao tirar foto:", error);
+                setIsAnalyzing(false);
                 Alert.alert("Erro", "Não foi possível capturar a foto.");
             }
         }
     };
 
-    // Função auxiliar para lidar com a abertura da câmera (testando permissões)
     const handleAbrirCamera = async () => {
         if (!permission || !permission.granted) {
             const resposta = await requestPermission();
             if (!resposta.granted) {
-                Alert.alert("Permissão Negada", "Precisamos de acesso à câmera para tirar fotos dos produtos.");
+                Alert.alert("Permissão Negada", "Precisamos de acesso à câmera para fotografar o produto.");
                 return;
             }
         }
@@ -80,15 +317,15 @@ export default function AddItemScreen() {
     const handleDeletarItem = async (id: number) => {
         Alert.alert(
             "Remover Item",
-            "Tem certeza que deseja excluir este item?",
+            "Deseja realmente excluir este item da lista?",
             [
                 { text: "Cancelar", style: "cancel" },
                 {
                     text: "Excluir",
                     style: "destructive",
                     onPress: async () => {
-                        await deleteItem(id);
-                        carregarItensDoBanco();
+                        await deleteItemFromList(id);
+                        carregarDadosDaLista();
                     }
                 }
             ]
@@ -97,401 +334,570 @@ export default function AddItemScreen() {
 
     const handlePrepararEdicao = (item: ShoppingItem) => {
         if (!item.id) return;
-
         setEditingId(item.id);
         setNome(item.nome);
         setValorUnitario(item.valorUnitario.toString());
         setQuantidade(item.quantidade.toString());
-        setImagemUrl(item.imageUrl || '');
+        setImagemUrl(item.imageUrl);
         setShowForm(true);
     };
 
     const resetForm = () => {
         setNome('');
         setValorUnitario('');
-        setQuantidade('');
+        setQuantidade('1');
         setImagemUrl('');
         setEditingId(null);
-        setIsCameraOpen(false); // Garante que feche ao cancelar
+        setIsCameraOpen(false);
         setShowForm(false);
+        setIsAnalyzing(false);
     };
 
     const saveItemFunction = async () => {
+        if (!imagemUrl.trim()) {
+            Alert.alert("Atenção", "É obrigatório capturar uma foto do produto para poder salvá-lo!");
+            return;
+        }
+
+        if (!nome.trim() || !valorUnitario.trim() || !quantidade.trim()) {
+            Alert.alert("Atenção", "Preencha todos os campos!");
+            return;
+        }
+
+        const valor = parseFloat(valorUnitario.replace(',', '.'));
+        const qtd = parseInt(quantidade, 10);
+
+        if (isNaN(valor) || isNaN(qtd) || valor <= 0 || qtd <= 0) {
+            Alert.alert("Erro", "Informe valores numéricos válidos e maiores que zero!");
+            return;
+        }
+
         try {
-            if (!valorUnitario.trim() || !quantidade.trim() || !nome.trim()) {
-                Alert.alert("Atenção", "Preencha todos os campos obrigatórios!");
-                return;
-            }
-
-            const currentUser = auth.currentUser;
-            if (!currentUser) {
-                Alert.alert("Erro", "Usuário não autenticado!");
-                return;
-            }
-
-            const valorLimpo = valorUnitario.replace(',', '.');
-            const valor = parseFloat(valorLimpo);
-            const qtd = parseInt(quantidade, 10);
-
-            if (isNaN(valor) || isNaN(qtd)) {
-                Alert.alert("Erro", "Informe valores numéricos válidos!");
-                return;
-            }
-
             if (editingId !== null) {
-                await updateItemPartial(editingId, {
-                    nome,
-                    valorUnitario: valor,
-                    quantidade: qtd,
-                    valorTotal: valor * qtd,
-                    imageUrl: imagemUrl.trim()
-                });
-                Alert.alert("Sucesso", "Item updated com sucesso!");
+                await updateItemInList(
+                    editingId,
+                    nome.trim(),
+                    imagemUrl,
+                    valor,
+                    qtd,
+                    valor * qtd
+                );
+                Alert.alert("Sucesso", "Produto atualizado com sucesso!");
             } else {
-                const newItem: ShoppingItem = {
-                    nome,
-                    imageUrl: imagemUrl.trim(),
-                    valorUnitario: valor,
-                    quantidade: qtd,
-                    valorTotal: valor * qtd,
-                };
-                await saveShoppingItemSqLite(newItem);
-                Alert.alert("Sucesso", "Item adicionado com sucesso!");
+                await addItemToList(
+                    listId,
+                    nome.trim(),
+                    imagemUrl,
+                    valor,
+                    qtd,
+                    valor * qtd
+                );
+                Alert.alert("Sucesso", "Produto adicionado à lista!");
             }
-
             resetForm();
-            carregarItensDoBanco();
-        } catch (error: any) {
-            console.error(error);
-            Alert.alert("Erro", "Erro ao salvar o item!");
-        }
-    }
-
-    const handleSaveFirebase = async () => {
-        try {
-            if (itens.length === 0) {
-                Alert.alert("Atenção", "Sua lista precisa de no mínimo 1 item para ser salva na nuvem.");
-                return;
-            }
-
-            const currentUser = auth.currentUser;
-            if (!currentUser) {
-                Alert.alert("Erro", "Você precisa estar logado para salvar na nuvem.");
-                return;
-            }
-
-            setLoadingCloud(true);
-            await saveFullList(currentUser.uid, currentUser.email || '', itens, valorTotalGeral);
-            Alert.alert("Sucesso!", "Toda a sua lista foi salva na nuvem com segurança.");
+            carregarDadosDaLista();
         } catch (error) {
-            console.error("Erro ao salvar a lista", error);
-            Alert.alert("Erro", "Falha ao enviar a lista para o Firebase.");
-        } finally {
-            setLoadingCloud(false);
+            console.error("Erro ao salvar produto:", error);
+            Alert.alert("Erro", "Ocorreu um erro ao salvar o produto.");
         }
-    }
+    };
 
-    const valorTotalGeral = itens.reduce((acumulador, item) => acumulador + item.valorTotal, 0);
+    const valorTotalGeral = itens.reduce((acc, item) => acc + item.valorTotal, 0);
 
-    function toggleCameraFacing() {
+    const toggleCameraFacing = () => {
         setFacing(current => (current === 'back' ? 'front' : 'back'));
-    }
+    };
 
     return (
-        <KeyboardAvoidingView
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-            <FlatList
-                data={itens}
-                keyExtractor={(item) => item.id?.toString() || String(Math.random())}
-                contentContainerStyle={styles.scroll}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
+        <SafeAreaView style={styles.container}>
+            {/* Header */}
+            <View style={styles.header}>
+                <TouchableOpacity
+                    style={styles.backBtn}
+                    onPress={() => navigation.goBack()}
+                    activeOpacity={0.7}
+                >
+                    <Feather name="arrow-left" size={20} color="#74C69D" />
+                </TouchableOpacity>
+                <View style={styles.headerTitleContainer}>
+                    <Text style={styles.headerTitle} numberOfLines={1}>{listName || "Detalhes da Lista"}</Text>
+                    <Text style={styles.headerSubtitle}>
+                        {itens.length} {itens.length === 1 ? "item" : "itens"}
+                    </Text>
+                </View>
+                <View style={{ width: 44 }} />
+            </View>
 
-                ListHeaderComponent={
-                    <View style={styles.header}>
-                        <Image source={require("../img/red-panda-ai-seeklogo.png")} style={styles.logoMark} />
-                        <Text style={styles.title}>Pandas Visor</Text>
-                        <Text style={styles.subtitle}>
-                            Total Geral: R$ {valorTotalGeral.toFixed(2)}
-                        </Text>
+            {/* List Body */}
+            <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+                <FlatList
+                    data={itens}
+                    keyExtractor={(item) => item.id?.toString() || String(Math.random())}
+                    contentContainerStyle={styles.listScroll}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
 
-                        {itens.length > 0 && (
+                    renderItem={({ item }) => (
+                        <View style={styles.itemRow}>
                             <TouchableOpacity
-                                style={[styles.cloudButton, loadingCloud && styles.cloudButtonDisabled]}
-                                onPress={handleSaveFirebase}
-                                disabled={loadingCloud}
                                 activeOpacity={0.8}
+                                onPress={() => setPreviewImageUri(item.imageUrl)}
                             >
-                                {loadingCloud ? (
-                                    <ActivityIndicator size="small" color="#FFFFFF" />
-                                ) : (
-                                    <Text style={styles.cloudButtonText}>Salvar Lista</Text>
-                                )}
-                            </TouchableOpacity>
-                        )}
-
-                        {itens.length > 0 && <Text style={styles.sectionTitle}>Itens no Carrinho</Text>}
-                    </View>
-                }
-
-                renderItem={({ item }) => (
-                    <View style={styles.itemRow}>
-                        {item.imageUrl ? (
-                            <Image source={{ uri: item.imageUrl }} style={styles.itemThumbnail} />
-                        ) : (
-                            <View style={[styles.itemThumbnail, styles.itemThumbnailPlaceholder]}>
-                                <Text style={{fontSize: 10, color: '#A0C2BE'}}>S/ Foto</Text>
-                            </View>
-                        )}
-
-                        <View style={styles.itemInfo}>
-                            <Text style={styles.itemName}>{item.nome}</Text>
-                            <Text style={styles.itemDetails}>
-                                {item.quantidade}x · R$ {item.valorUnitario.toFixed(2)}
-                            </Text>
-                        </View>
-                        <View style={styles.itemActionContainer}>
-                            <Text style={styles.itemTotal}>
-                                R$ {item.valorTotal.toFixed(2)}
-                            </Text>
-                            <TouchableOpacity
-                                style={[styles.deleteButton, { backgroundColor: '#E2F0FD' }]}
-                                onPress={() => handlePrepararEdicao(item)}>
-                                <Text style={[styles.deleteButtonText, { color: '#007AFF' }]}>✎</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.deleteButton}
-                                onPress={() => handleDeletarItem(item.id!)}
-                            >
-                                <Text style={styles.deleteButtonText}>✕</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-                )}
-
-                ListEmptyComponent={
-                    <View style={styles.emptyContainer}>
-                        <Text style={styles.emptyText}>Sua lista está vazia.</Text>
-                        <Text style={styles.emptySubtitle}>Clique abaixo para adicionar o primeiro item.</Text>
-                    </View>
-                }
-
-                ListFooterComponent={
-                    <View style={{ marginTop: 16, marginBottom: 40 }}>
-                        {!showForm ? (
-                            <TouchableOpacity
-                                style={styles.openFormButton}
-                                onPress={() => setShowForm(true)}
-                                activeOpacity={0.85}
-                            >
-                                <Text style={styles.openFormButtonText}>+ Adicionar Novo Item</Text>
-                            </TouchableOpacity>
-                        ) : (
-                            <View style={styles.card}>
-                                <View style={styles.formHeaderRow}>
-                                    <Text style={styles.formCardTitle}>
-                                        {editingId !== null ? "Editar Produto" : "Novo Produto"}
-                                    </Text>
-                                    <TouchableOpacity onPress={resetForm}>
-                                        <Text style={styles.cancelText}>Cancelar</Text>
-                                    </TouchableOpacity>
+                                <Image source={{ uri: item.imageUrl }} style={styles.itemThumbnail} />
+                                <View style={styles.zoomIconIndicator}>
+                                    <Feather name="maximize-2" size={10} color="#FFFFFF" />
                                 </View>
+                            </TouchableOpacity>
 
-                                {/* MODIFICADO: Gerenciamento dinâmico entre Câmera Ativa, Preview ou Botão para Abrir */}
-                                {isCameraOpen ? (
-                                    <View style={styles.cameraContainer}>
-                                        <CameraView ref={cameraRef} style={styles.camera} facing={facing} />
-                                        <View style={styles.buttonContainer}>
-                                            <TouchableOpacity style={styles.button} onPress={toggleCameraFacing}>
-                                                <Text style={styles.text}>Inverter</Text>
-                                            </TouchableOpacity>
-                                            <TouchableOpacity style={[styles.button, styles.captureButton]} onPress={handleTirarFoto}>
-                                                <Text style={styles.text}>Capturar</Text>
-                                            </TouchableOpacity>
-                                            <TouchableOpacity style={[styles.button, { backgroundColor: '#D9534F' }]} onPress={() => setIsCameraOpen(false)}>
-                                                <Text style={styles.text}>Fechar</Text>
-                                            </TouchableOpacity>
-                                        </View>
-                                    </View>
-                                ) : imagemUrl ? (
-                                    <View style={styles.cameraContainer}>
-                                        <Image source={{ uri: imagemUrl }} style={{ flex: 1 }} />
-                                        <TouchableOpacity 
-                                            style={[styles.button, { position: 'absolute', bottom: 12, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.7)' }]} 
-                                            onPress={handleAbrirCamera}
-                                        >
-                                            <Text style={styles.text}>🔄 Tirar Outra Foto</Text>
+                            <View style={styles.itemInfo}>
+                                <Text style={styles.itemName} numberOfLines={1}>{item.nome}</Text>
+                                <Text style={styles.itemDetails}>
+                                    {item.quantidade}x · R$ {item.valorUnitario.toFixed(2).replace('.', ',')}
+                                </Text>
+                            </View>
+                            <View style={styles.itemActionContainer}>
+                                <Text style={styles.itemTotal}>
+                                    R$ {item.valorTotal.toFixed(2).replace('.', ',')}
+                                </Text>
+                                <TouchableOpacity
+                                    style={[styles.actionBtn, styles.editBtn]}
+                                    onPress={() => handlePrepararEdicao(item)}
+                                    activeOpacity={0.7}
+                                >
+                                    <Feather name="edit-2" size={14} color="#2D7A4F" />
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={[styles.actionBtn, styles.deleteBtn]}
+                                    onPress={() => handleDeletarItem(item.id!)}
+                                    activeOpacity={0.7}
+                                >
+                                    <Feather name="trash-2" size={14} color="#FF6347" />
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    )}
+
+                    ListEmptyComponent={
+                        <View style={styles.emptyContainer}>
+                            <View style={styles.emptyIconBg}>
+                                <Feather name="plus-circle" size={36} color="#8FAF97" />
+                            </View>
+                            <Text style={styles.emptyText}>Nenhum item nesta lista.</Text>
+                            <Text style={styles.emptySubtitle}>Aponte a câmera e tire foto de um produto para começar.</Text>
+                        </View>
+                    }
+
+                    ListFooterComponent={
+                        <View style={{ marginTop: 8, marginBottom: 32 }}>
+                            {isAnalyzing && (
+                                <View style={styles.analyzingCard}>
+                                    <ActivityIndicator size="large" color="#2D7A4F" style={{ marginBottom: 12 }} />
+                                    <Text style={styles.analyzingTitle}>Analisando produto...</Text>
+                                    <Text style={styles.analyzingSubtitle}>
+                                        A IA está identificando o nome e extraindo o valor do produto da gôndola.
+                                    </Text>
+                                </View>
+                            )}
+
+                            {isCameraOpen && (
+                                <View style={styles.cameraContainer}>
+                                    <CameraView ref={cameraRef} style={styles.camera} facing={facing} />
+                                    <View style={styles.cameraControls}>
+                                        <TouchableOpacity style={styles.camBtn} onPress={toggleCameraFacing} activeOpacity={0.7}>
+                                            <Feather name="rotate-cw" size={18} color="#FFFFFF" />
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={[styles.camBtn, styles.camCaptureBtn]} onPress={handleTirarFoto} activeOpacity={0.7}>
+                                            <View style={styles.camCaptureBtnInner} />
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={[styles.camBtn, { backgroundColor: '#FF6347' }]} onPress={() => setIsCameraOpen(false)} activeOpacity={0.7}>
+                                            <Feather name="x" size={18} color="#FFFFFF" />
                                         </TouchableOpacity>
                                     </View>
-                                ) : (
-                                    // NOVO: Este botão aparece no lugar da câmera quando ela está fechada e sem foto anexada
-                                    <TouchableOpacity 
-                                        style={styles.triggerCameraButton} 
-                                        onPress={handleAbrirCamera}
-                                    >
-                                        <Text style={styles.triggerCameraButtonText}>📷 Tirar Foto do Produto</Text>
-                                    </TouchableOpacity>
-                                )}
-
-                                <View style={styles.form}>
-                                    <View style={styles.inputGroup}>
-                                        <Text style={styles.label}>Nome do Produto</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="Ex: Arroz"
-                                            value={nome}
-                                            onChangeText={setNome}
-                                        />
-                                    </View>
-
-                                    <View style={styles.inputGroup}>
-                                        <Text style={styles.label}>Valor Unitário</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="Ex: 10.50"
-                                            value={valorUnitario}
-                                            keyboardType="numeric"
-                                            onChangeText={setValorUnitario}
-                                        />
-                                    </View>
-
-                                    <View style={styles.inputGroup}>
-                                        <Text style={styles.label}>Quantidade</Text>
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="Ex: 1"
-                                            value={quantidade}
-                                            keyboardType="numeric"
-                                            onChangeText={setQuantidade}
-                                        />
-                                    </View>
-
-                                    <TouchableOpacity
-                                        style={[styles.primaryButton, editingId !== null && { backgroundColor: '#4FBDAD' }]}
-                                        onPress={saveItemFunction}
-                                        activeOpacity={0.85}
-                                    >
-                                        <Text style={styles.primaryButtonText}>
-                                            {editingId !== null ? "Salvar Alterações" : "Salvar"}
-                                        </Text>
-                                    </TouchableOpacity>
                                 </View>
-                            </View>
-                        )}
+                            )}
+
+                            {!isCameraOpen && !isAnalyzing && !showForm && (
+                                <TouchableOpacity
+                                    style={styles.openFormButton}
+                                    onPress={handleAbrirCamera}
+                                    activeOpacity={0.85}
+                                >
+                                    <Feather name="camera" size={20} color="#2D7A4F" style={{ marginRight: 8 }} />
+                                    <Text style={styles.openFormButtonText}>Tirar Foto do Produto</Text>
+                                </TouchableOpacity>
+                            )}
+
+                            {showForm && (
+                                <View style={styles.formCard}>
+                                    <View style={styles.formHeaderRow}>
+                                        <Text style={styles.formCardTitle}>
+                                            {editingId !== null ? "Editar Produto" : "Novo Produto"}
+                                        </Text>
+                                        <TouchableOpacity onPress={resetForm} activeOpacity={0.7}>
+                                            <Text style={styles.cancelText}>Cancelar</Text>
+                                        </TouchableOpacity>
+                                    </View>
+
+                                    {imagemUrl ? (
+                                        <View style={styles.formImagePreviewContainer}>
+                                            <Image source={{ uri: imagemUrl }} style={styles.formImagePreview} />
+                                            <TouchableOpacity 
+                                                style={styles.retakeBtn} 
+                                                onPress={handleAbrirCamera}
+                                                activeOpacity={0.8}
+                                            >
+                                                <Feather name="refresh-cw" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
+                                                <Text style={styles.retakeBtnText}>Tirar Outra Foto</Text>
+                                            </TouchableOpacity>
+                                        </View>
+                                    ) : null}
+
+                                    <View style={styles.formFields}>
+                                        <View style={styles.inputGroup}>
+                                            <Text style={styles.label}>Nome do Produto</Text>
+                                            <TextInput
+                                                style={styles.input}
+                                                placeholder="Ex: Leite Integral"
+                                                placeholderTextColor="#8FAF97"
+                                                value={nome}
+                                                onChangeText={setNome}
+                                            />
+                                        </View>
+
+                                        <View style={styles.formRow}>
+                                            <View style={[styles.inputGroup, { flex: 1.2 }]}>
+                                                <Text style={styles.label}>Valor Unitário (R$)</Text>
+                                                <TextInput
+                                                    style={styles.input}
+                                                    placeholder="Ex: 4.99"
+                                                    placeholderTextColor="#8FAF97"
+                                                    value={valorUnitario}
+                                                    keyboardType="numeric"
+                                                    onChangeText={setValorUnitario}
+                                                />
+                                            </View>
+
+                                            <View style={[styles.inputGroup, { flex: 0.8 }]}>
+                                                <Text style={styles.label}>Quantidade</Text>
+                                                <TextInput
+                                                    style={styles.input}
+                                                    placeholder="Ex: 1"
+                                                    placeholderTextColor="#8FAF97"
+                                                    value={quantidade}
+                                                    keyboardType="numeric"
+                                                    onChangeText={setQuantidade}
+                                                />
+                                            </View>
+                                        </View>
+
+                                        <TouchableOpacity
+                                            style={styles.saveBtn}
+                                            onPress={saveItemFunction}
+                                            activeOpacity={0.85}
+                                        >
+                                            <Text style={styles.saveBtnText}>
+                                                {editingId !== null ? "Salvar Alterações" : "Adicionar à Lista"}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            )}
+                        </View>
+                    }
+                />
+            </KeyboardAvoidingView>
+
+            {/* Total Footer */}
+            {itens.length > 0 && (
+                <View style={styles.footer}>
+                    <View style={styles.footerHeader}>
+                        <Text style={styles.footerCount}>{itens.length} {itens.length === 1 ? "item" : "itens"} na lista</Text>
+                        <Text style={styles.footerTotalLabel}>Total estimado</Text>
                     </View>
-                }
-            />
-        </KeyboardAvoidingView>
+                    <Text style={styles.footerTotalVal}>
+                        R$ {valorTotalGeral.toFixed(2).replace('.', ',')}
+                    </Text>
+                </View>
+            )}
+
+            {/* Verification Image Preview Modal */}
+            <Modal
+                visible={!!previewImageUri}
+                transparent={true}
+                animationType="fade"
+                onRequestClose={() => setPreviewImageUri(null)}
+            >
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalContent}>
+                        <View style={styles.modalHeader}>
+                            <Text style={styles.modalTitle}>Verificação de Preço</Text>
+                            <TouchableOpacity
+                                style={styles.modalCloseBtn}
+                                onPress={() => setPreviewImageUri(null)}
+                            >
+                                <Feather name="x" size={20} color="#1A2E1F" />
+                            </TouchableOpacity>
+                        </View>
+                        {previewImageUri && (
+                            <Image
+                                source={{ uri: previewImageUri }}
+                                style={styles.modalFullscreenImage}
+                                resizeMode="contain"
+                            />
+                        )}
+                        <Text style={styles.modalCaption}>
+                            Foto tirada na gôndola comprovando o valor do produto para conferência.
+                        </Text>
+                    </View>
+                </View>
+            </Modal>
+        </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#EEF6F5',
+        backgroundColor: '#F5FBF7',
+    },
+    header: {
+        backgroundColor: '#1B4332',
+        paddingHorizontal: 20,
+        paddingTop: Platform.OS === 'android' ? 44 : 16,
+        paddingBottom: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        borderBottomLeftRadius: 28,
+        borderBottomRightRadius: 28,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 6,
+        elevation: 3,
+    },
+    backBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: 12,
+        backgroundColor: 'rgba(255, 255, 255, 0.1)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerTitleContainer: {
+        flex: 1,
+        alignItems: 'center',
+    },
+    headerTitle: {
+        fontSize: 18,
+        fontWeight: 'bold',
+        color: '#FFFFFF',
+        maxWidth: 200,
+    },
+    headerSubtitle: {
+        fontSize: 12,
+        color: '#74C69D',
+        marginTop: 2,
+    },
+    listScroll: {
+        paddingHorizontal: 20,
+        paddingTop: 16,
+        paddingBottom: 24,
+    },
+    itemRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#FFFFFF',
+        padding: 12,
+        borderRadius: 18,
+        marginBottom: 10,
+        borderWidth: 1,
+        borderColor: '#D8F3DC',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.03,
+        shadowRadius: 3,
+        elevation: 1,
+    },
+    itemThumbnail: {
+        width: 52,
+        height: 52,
+        borderRadius: 12,
+        backgroundColor: '#E8F5EC',
+        borderWidth: 1,
+        borderColor: '#C8E3DF',
+    },
+    zoomIconIndicator: {
+        position: 'absolute',
+        bottom: 2,
+        right: 2,
+        width: 18,
+        height: 18,
+        borderRadius: 5,
+        backgroundColor: 'rgba(27, 67, 50, 0.75)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    itemInfo: {
+        flex: 1,
+        marginLeft: 14,
+    },
+    itemName: {
+        fontSize: 15,
+        fontWeight: 'bold',
+        color: '#1A2E1F',
+    },
+    itemDetails: {
+        fontSize: 12,
+        color: '#5A7A65',
+        marginTop: 2,
+    },
+    itemActionContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    itemTotal: {
+        fontSize: 14,
+        fontWeight: 'bold',
+        color: '#2D7A4F',
+        marginRight: 6,
+    },
+    actionBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    editBtn: {
+        backgroundColor: '#E8F5EC',
+    },
+    deleteBtn: {
+        backgroundColor: '#FFF3F0',
+    },
+    emptyContainer: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 40,
+    },
+    emptyIconBg: {
+        width: 64,
+        height: 64,
+        borderRadius: 32,
+        backgroundColor: '#E8F5EC',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 16,
+    },
+    emptyText: {
+        fontSize: 15,
+        fontWeight: 'bold',
+        color: '#5A7A65',
+    },
+    emptySubtitle: {
+        fontSize: 12,
+        color: '#8FAF97',
+        textAlign: 'center',
+        marginTop: 4,
+        paddingHorizontal: 30,
+        lineHeight: 16,
+    },
+    openFormButton: {
+        height: 52,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 2,
+        borderRadius: 16,
+        borderColor: '#2D7A4F',
+        borderStyle: 'dashed',
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    openFormButtonText: {
+        color: '#2D7A4F',
+        fontSize: 15,
+        fontWeight: 'bold',
+    },
+    analyzingCard: {
+        backgroundColor: '#E8F5EC',
+        borderWidth: 1.5,
+        borderColor: '#74C69D',
+        borderRadius: 20,
+        padding: 24,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 16,
+    },
+    analyzingTitle: {
+        fontSize: 16,
+        fontWeight: 'bold',
+        color: '#1B4332',
+    },
+    analyzingSubtitle: {
+        fontSize: 12,
+        color: '#5A7A65',
+        textAlign: 'center',
+        marginTop: 4,
+        lineHeight: 16,
     },
     cameraContainer: {
-        height: 220,
-        borderRadius: 12,
+        height: 300,
+        borderRadius: 20,
         overflow: 'hidden',
-        marginBottom: 16,
         position: 'relative',
         backgroundColor: '#000',
+        marginBottom: 16,
     },
     camera: {
         flex: 1,
     },
-    // NOVO: Estilo para o botão que abre a câmera
-    triggerCameraButton: {
-        height: 80,
-        backgroundColor: '#F5FAFA',
-        borderWidth: 1.5,
-        borderColor: '#C8E3DF',
-        borderRadius: 12,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 16,
-        borderStyle: 'dashed'
-    },
-    triggerCameraButtonText: {
-        color: '#2E6B63',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    buttonContainer: {
+    cameraControls: {
         position: 'absolute',
-        bottom: 12,
+        bottom: 16,
         left: 0,
         right: 0,
         flexDirection: 'row',
         justifyContent: 'space-around',
         alignItems: 'center',
-        paddingHorizontal: 10,
+        paddingHorizontal: 16,
     },
-    button: {
+    camBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         backgroundColor: 'rgba(0, 0, 0, 0.6)',
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 20,
-    },
-    captureButton: {
-        backgroundColor: '#4FBDAD',
-    },
-    text: {
-        fontSize: 12,
-        fontWeight: 'bold',
-        color: 'white',
-    },
-    scroll: {
-        flexGrow: 1,
-        paddingHorizontal: 24,
-        paddingVertical: 40,
-    },
-    header: {
         alignItems: 'center',
-        marginBottom: 20,
+        justifyContent: 'center',
     },
-    logoMark: {
-        width: 60,
-        height: 60,
-        borderRadius: 16,
-        marginBottom: 12,
+    camCaptureBtn: {
+        width: 68,
+        height: 68,
+        borderRadius: 34,
+        borderWidth: 4,
+        borderColor: '#FFFFFF',
+        backgroundColor: 'transparent',
     },
-    title: {
-        fontSize: 24,
-        fontWeight: '700',
-        color: '#1A3532',
-        letterSpacing: -0.5,
-        marginBottom: 4,
-    },
-    subtitle: {
-        fontSize: 16,
-        color: '#2E6B63',
-        fontWeight: '700',
-        marginBottom: 4,
-    },
-    sectionTitle: {
-        fontSize: 13,
-        fontWeight: '700',
-        color: '#1A3532',
-        marginTop: 24,
-        alignSelf: 'flex-start',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-    },
-    card: {
-        width: '100%',
+    camCaptureBtnInner: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
         backgroundColor: '#FFFFFF',
-        borderRadius: 20,
-        paddingVertical: 24,
-        paddingHorizontal: 20,
-        shadowColor: '#3D9E93',
-        shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.06,
-        shadowRadius: 16,
-        elevation: 4,
+    },
+    formCard: {
+        backgroundColor: '#FFFFFF',
+        borderRadius: 24,
+        borderWidth: 1,
+        borderColor: '#D8F3DC',
+        padding: 16,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+        elevation: 3,
     },
     formHeaderRow: {
         flexDirection: 'row',
@@ -501,160 +907,166 @@ const styles = StyleSheet.create({
     },
     formCardTitle: {
         fontSize: 16,
-        fontWeight: '700',
-        color: '#1A3532',
+        fontWeight: 'bold',
+        color: '#1A2E1F',
     },
     cancelText: {
-        color: '#D9534F',
+        color: '#FF6347',
         fontSize: 14,
-        fontWeight: '500',
+        fontWeight: 'bold',
     },
-    form: {
+    formImagePreviewContainer: {
+        height: 180,
+        borderRadius: 16,
+        overflow: 'hidden',
+        marginBottom: 16,
+        position: 'relative',
+    },
+    formImagePreview: {
+        width: '100%',
+        height: '100%',
+    },
+    retakeBtn: {
+        position: 'absolute',
+        bottom: 12,
+        alignSelf: 'center',
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(27, 67, 50, 0.85)',
+        paddingVertical: 8,
+        paddingHorizontal: 16,
+        borderRadius: 20,
+    },
+    retakeBtnText: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: 'bold',
+    },
+    formFields: {
+        gap: 12,
+    },
+    formRow: {
+        flexDirection: 'row',
         gap: 12,
     },
     inputGroup: {
-        gap: 4,
+        gap: 6,
     },
     label: {
-        fontSize: 11,
-        fontWeight: '700',
-        color: '#2E6B63',
-        letterSpacing: 0.3,
+        fontSize: 10,
+        fontWeight: 'bold',
+        color: '#2D7A4F',
         textTransform: 'uppercase',
+        letterSpacing: 0.5,
     },
     input: {
         height: 46,
-        borderWidth: 1.5,
+        borderWidth: 1,
         borderColor: '#C8E3DF',
-        borderRadius: 10,
-        paddingHorizontal: 14,
+        borderRadius: 12,
+        paddingHorizontal: 12,
         fontSize: 14,
-        color: '#1A3532',
+        color: '#1A2E1F',
         backgroundColor: '#F5FAFA',
     },
-    openFormButton: {
-        height: 52,
-        backgroundColor: '#FFFFFF',
-        borderWidth: 2,
-        borderRadius: 12,
-        borderColor: '#4FBDAD',
-        borderStyle: 'dashed',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    openFormButtonText: {
-        color: '#4FBDAD',
-        fontSize: 15,
-        fontWeight: '700',
-    },
-    primaryButton: {
+    saveBtn: {
         height: 48,
-        backgroundColor: '#4FBDAD',
-        borderRadius: 10,
-        justifyContent: 'center',
+        backgroundColor: '#2D7A4F',
+        borderRadius: 14,
         alignItems: 'center',
-        marginTop: 6,
+        justifyContent: 'center',
+        marginTop: 10,
+        shadowColor: '#2D7A4F',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.2,
+        shadowRadius: 6,
+        elevation: 2,
     },
-    primaryButtonText: {
+    saveBtnText: {
         color: '#FFFFFF',
         fontSize: 15,
-        fontWeight: '700',
+        fontWeight: 'bold',
     },
-    itemRow: {
+    footer: {
+        backgroundColor: '#FFFFFF',
+        borderTopWidth: 1,
+        borderTopColor: '#D8F3DC',
+        paddingHorizontal: 24,
+        paddingVertical: 18,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#FFFFFF',
-        paddingHorizontal: 12,
-        paddingVertical: 12,
-        borderRadius: 12,
-        marginBottom: 8,
-        borderWidth: 1,
-        borderColor: '#E6F2F0',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
     },
-    itemThumbnail: {
-        width: 44,
-        height: 44,
-        borderRadius: 8,
-        marginRight: 12,
-        backgroundColor: '#F5FAFA',
+    footerHeader: {
+        gap: 2,
     },
-    itemThumbnailPlaceholder: {
-        borderWidth: 1,
-        borderColor: '#C8E3DF',
-        justifyContent: 'center',
-        alignItems: 'center',
+    footerCount: {
+        fontSize: 11,
+        color: '#8FAF97',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+        fontWeight: 'bold',
     },
-    itemInfo: {
+    footerTotalLabel: {
+        fontSize: 15,
+        fontWeight: 'bold',
+        color: '#1A2E1F',
+    },
+    footerTotalVal: {
+        fontSize: 24,
+        fontWeight: 'bold',
+        color: '#2D7A4F',
+    },
+    modalOverlay: {
         flex: 1,
+        backgroundColor: 'rgba(13, 31, 22, 0.75)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 20,
     },
-    itemName: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#1A3532',
+    modalContent: {
+        backgroundColor: '#FFFFFF',
+        width: '100%',
+        borderRadius: 28,
+        padding: 20,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.25,
+        shadowRadius: 16,
+        elevation: 8,
     },
-    itemDetails: {
-        fontSize: 12,
-        color: '#6A9B95',
-        marginTop: 2,
-    },
-    itemActionContainer: {
+    modalHeader: {
         flexDirection: 'row',
+        justifyContent: 'space-between',
         alignItems: 'center',
-        gap: 8,
+        marginBottom: 16,
     },
-    itemTotal: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: '#2E6B63',
-        marginRight: 4,
+    modalTitle: {
+        fontSize: 18,
+        fontWeight: 'bold',
+        color: '#1A2E1F',
     },
-    deleteButton: {
-        padding: 6,
-        backgroundColor: '#FCE8E6',
-        borderRadius: 6,
-    },
-    deleteButtonText: {
-        color: '#D9534F',
-        fontSize: 12,
-        fontWeight: '700',
-    },
-    emptyContainer: {
+    modalCloseBtn: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#F0F9F3',
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 40,
     },
-    emptyText: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#6A9B95',
+    modalFullscreenImage: {
+        width: '100%',
+        height: 350,
+        borderRadius: 16,
+        backgroundColor: '#E8F5EC',
     },
-    emptySubtitle: {
+    modalCaption: {
         fontSize: 12,
-        color: '#A0C2BE',
-        marginTop: 4,
-    },
-    cloudButton: {
-        marginTop: 10,
-        backgroundColor: '#3D9E93',
-        paddingVertical: 10,
-        paddingHorizontal: 22,
-        borderRadius: 20,
-        minWidth: 180,
-        justifyContent: 'center',
-        alignItems: 'center',
-        shadowColor: '#3D9E93',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.15,
-        shadowRadius: 6,
-        elevation: 3,
-    },
-    cloudButtonDisabled: {
-        backgroundColor: '#A0C2BE',
-    },
-    cloudButtonText: {
-        color: '#FFFFFF',
-        fontWeight: '700',
-        fontSize: 14,
+        color: '#5A7A65',
+        textAlign: 'center',
+        marginTop: 12,
+        lineHeight: 16,
     },
 });
