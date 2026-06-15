@@ -30,7 +30,7 @@ export default function LoginScreen() {
 
   useEffect(() => {
     GoogleSignin.configure({
-      webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || 'YOUR_WEB_CLIENT_ID.apps.googleusercontent.com',
+      webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '279441731146-nacu62fgicbcg1btl55jfkagj235ugbm.apps.googleusercontent.com',
       offlineAccess: true,
     });
   }, []);
