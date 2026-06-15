@@ -17,6 +17,7 @@ import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "../services/firebase";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getLists, createList, deleteList } from "../services/sqlite";
 import { syncListToCloud } from "../services/syncService";
 import { RootStackParamList } from "../navigation/types";
@@ -46,19 +47,33 @@ export default function HomeScreen() {
 
     useEffect(() => {
         const fetchUserName = async () => {
+            const currentUser = auth.currentUser;
+            if (!currentUser) return;
+
+            // 1. Carregar do cache local imediatamente
             try {
-                const currentUser = auth.currentUser;
-                if (currentUser) {
-                    const userDoc = await getDoc(doc(db, "users", currentUser.uid));
-                    if (userDoc.exists()) {
-                        setUserName(userDoc.data().nome);
-                    } else {
-                        setUserName(currentUser.displayName || currentUser.email?.split("@")[0] || "Usuário");
+                const cachedName = await AsyncStorage.getItem(`user_name_${currentUser.uid}`);
+                if (cachedName) {
+                    setUserName(cachedName);
+                } else {
+                    setUserName(currentUser.displayName || currentUser.email?.split("@")[0] || "Usuário");
+                }
+            } catch (cacheErr) {
+                console.log("Erro ao carregar cache do nome do usuário:", cacheErr);
+            }
+
+            // 2. Tentar buscar da rede (Firestore) e atualizar o cache
+            try {
+                const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                if (userDoc.exists()) {
+                    const nome = userDoc.data().nome;
+                    if (nome) {
+                        setUserName(nome);
+                        await AsyncStorage.setItem(`user_name_${currentUser.uid}`, nome);
                     }
                 }
             } catch (error) {
-                console.error("Erro ao carregar nome do usuário:", error);
-                setUserName(auth.currentUser?.email?.split("@")[0] || "Usuário");
+                console.warn("Erro ao carregar nome via rede (usando cache local):", error);
             }
         };
         fetchUserName();
@@ -138,28 +153,50 @@ export default function HomeScreen() {
         }
     };
 
-    const handleLogout = () => {
-        Alert.alert(
-            "Sair",
-            "Deseja realmente sair da sua conta?",
-            [
-                { text: "Cancelar", style: "cancel" },
-                {
-                    text: "Sair",
-                    style: "destructive",
-                    onPress: () => {
-                        signOut(auth)
-                            .then(() => {
-                                navigation.replace("Login");
-                            })
-                            .catch(error => {
-                                console.error("Erro ao deslogar:", error);
-                                Alert.alert("Erro", "Não foi possível sair.");
-                            });
+    const performLogout = async () => {
+        try {
+            await signOut(auth);
+            if (Platform.OS !== 'web') {
+                try {
+                    const { GoogleSignin } = require("@react-native-google-signin/google-signin");
+                    if (await GoogleSignin.hasPreviousSignIn()) {
+                        await GoogleSignin.signOut();
                     }
+                } catch (googleError) {
+                    console.log("Sem Google Sign-In ativo ou erro ao deslogar:", googleError);
                 }
-            ]
-        );
+            }
+            navigation.replace("Login");
+        } catch (error) {
+            console.error("Erro ao deslogar:", error);
+            if (Platform.OS === 'web') {
+                alert("Não foi possível sair.");
+            } else {
+                Alert.alert("Erro", "Não foi possível sair.");
+            }
+        }
+    };
+
+    const handleLogout = () => {
+        if (Platform.OS === 'web') {
+            const confirmLogout = window.confirm("Deseja realmente sair da sua conta?");
+            if (confirmLogout) {
+                performLogout();
+            }
+        } else {
+            Alert.alert(
+                "Sair",
+                "Deseja realmente sair da sua conta?",
+                [
+                    { text: "Cancelar", style: "cancel" },
+                    {
+                        text: "Sair",
+                        style: "destructive",
+                        onPress: performLogout
+                    }
+                ]
+            );
+        }
     };
 
     const formatCurrency = (val: number) => {
