@@ -15,7 +15,8 @@ import {
 import { useNavigation, useIsFocused } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { signOut } from "firebase/auth";
-import { auth } from "../services/firebase";
+import { doc, getDoc } from "firebase/firestore";
+import { auth, db } from "../services/firebase";
 import { getLists, createList, deleteList } from "../services/sqlite";
 import { syncListToCloud } from "../services/syncService";
 import { RootStackParamList } from "../navigation/types";
@@ -41,6 +42,27 @@ export default function HomeScreen() {
     const [modalVisible, setModalVisible] = useState(false);
     const [newListName, setNewListName] = useState("");
     const [syncingListId, setSyncingListId] = useState<number | null>(null);
+    const [userName, setUserName] = useState("Carregando...");
+
+    useEffect(() => {
+        const fetchUserName = async () => {
+            try {
+                const currentUser = auth.currentUser;
+                if (currentUser) {
+                    const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+                    if (userDoc.exists()) {
+                        setUserName(userDoc.data().nome);
+                    } else {
+                        setUserName(currentUser.displayName || currentUser.email?.split("@")[0] || "Usuário");
+                    }
+                }
+            } catch (error) {
+                console.error("Erro ao carregar nome do usuário:", error);
+                setUserName(auth.currentUser?.email?.split("@")[0] || "Usuário");
+            }
+        };
+        fetchUserName();
+    }, []);
 
     const loadLists = async () => {
         try {
@@ -208,7 +230,7 @@ export default function HomeScreen() {
             <View style={styles.header}>
                 <View>
                     <Text style={styles.welcome}>Olá!</Text>
-                    <Text style={styles.email}>{auth.currentUser?.email || "Usuário"}</Text>
+                    <Text style={styles.email}>{userName}</Text>
                 </View>
                 <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
                     <Feather name="log-out" size={20} color="#74C69D" />

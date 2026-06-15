@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,12 +11,13 @@ import {
   ActivityIndicator,
   Alert
 } from 'react-native';
-import { signInWithEmailAndPassword } from "firebase/auth";
+import { signInWithEmailAndPassword, sendPasswordResetEmail, GoogleAuthProvider, signInWithCredential } from "firebase/auth";
 import { useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { auth } from "../services/firebase";
 import { RootStackParamList } from "../navigation/types";
 import { Feather } from "@expo/vector-icons";
+import { GoogleSignin, statusCodes } from "@react-native-google-signin/google-signin";
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, "Login">;
 
@@ -26,6 +27,85 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    GoogleSignin.configure({
+      webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || 'YOUR_WEB_CLIENT_ID.apps.googleusercontent.com',
+      offlineAccess: true,
+    });
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        navigation.replace("Home");
+      }
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  const handleGoogleLogin = async () => {
+    try {
+      setLoading(true);
+      await GoogleSignin.hasPlayServices();
+      const response = await GoogleSignin.signIn();
+      if (response.type === 'success') {
+        const idToken = response.data.idToken;
+        if (!idToken) {
+          throw new Error("Não foi possível obter o ID Token do Google.");
+        }
+        const credential = GoogleAuthProvider.credential(idToken);
+        const userCredential = await signInWithCredential(auth, credential);
+        console.log("Login com Google bem-sucedido:", userCredential.user.email);
+        navigation.replace("Home");
+      } else {
+        console.log("Login não concluído:", response.type);
+      }
+    } catch (error: any) {
+      console.error("Erro Google Login:", error);
+      let errorMsg = "Não foi possível realizar o login com o Google.";
+      if (error.code === statusCodes.SIGN_IN_CANCELLED) {
+        errorMsg = "Login cancelado pelo usuário.";
+      } else if (error.code === statusCodes.IN_PROGRESS) {
+        errorMsg = "Login já está em andamento.";
+      } else if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        errorMsg = "Serviço Google Play Services indisponível.";
+      }
+      Alert.alert("Erro", errorMsg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPw = () => {
+    if (!email.trim()) {
+      Alert.alert(
+        "Recuperação de Senha",
+        "Por favor, insira o seu e-mail no campo correspondente antes de clicar em recuperar senha."
+      );
+      return;
+    }
+    setLoading(true);
+    sendPasswordResetEmail(auth, email.trim())
+      .then(() => {
+        setLoading(false);
+        Alert.alert(
+          "E-mail Enviado",
+          `Um link para redefinir sua senha foi enviado para: ${email.trim()}. Verifique sua caixa de entrada e spam.`
+        );
+      })
+      .catch((error: any) => {
+        setLoading(false);
+        console.error("Erro ao resetar senha:", error);
+        let errorMsg = "Ocorreu um erro ao tentar enviar o e-mail de recuperação. Tente novamente.";
+        if (error.code === "auth/invalid-email") {
+          errorMsg = "Formato de e-mail inválido.";
+        } else if (error.code === "auth/user-not-found") {
+          errorMsg = "Nenhum usuário cadastrado com este e-mail.";
+        }
+        Alert.alert("Erro", errorMsg);
+      });
+  };
 
   const handleLogin = () => {
     if (!email.trim() || !password.trim()) {
@@ -114,6 +194,14 @@ export default function LoginScreen() {
           </View>
 
           <TouchableOpacity
+            style={styles.forgotBtn}
+            onPress={handleForgotPw}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.forgotText}>Esqueceu a senha?</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
             style={styles.primaryButton}
             onPress={handleLogin}
             disabled={loading}
@@ -135,7 +223,7 @@ export default function LoginScreen() {
           <TouchableOpacity
             style={styles.googleButton}
             activeOpacity={0.8}
-            onPress={() => Alert.alert("Aviso", "Login com Google não configurado para ambiente local.")}
+            onPress={handleGoogleLogin}
           >
             <Feather name="chrome" size={16} color="#1A2E1F" style={{ marginRight: 8 }} />
             <Text style={styles.googleButtonText}>Entrar com Google</Text>
@@ -261,6 +349,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     justifyContent: 'center',
     height: '100%',
+  },
+  forgotBtn: {
+    alignSelf: 'flex-end',
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  forgotText: {
+    color: '#2D7A4F',
+    fontSize: 12,
+    fontWeight: '600',
   },
   primaryButton: {
     height: 52,

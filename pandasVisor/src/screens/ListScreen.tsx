@@ -20,6 +20,7 @@ import MlkitOcr from 'rn-mlkit-ocr';
 import { Feather } from "@expo/vector-icons";
 
 import { getListById, getItemsByList, addItemToList, updateItemInList, deleteItemFromList } from '../services/sqlite';
+import { syncListToCloud } from '../services/syncService';
 import { ShoppingItem } from '../types/ShoppingItem';
 import { RootStackParamList } from '../navigation/types';
 
@@ -69,6 +70,8 @@ export default function AddItemScreen() {
     
     const [editingId, setEditingId] = useState<number | null>(null);
     const [previewImageUri, setPreviewImageUri] = useState<string | null>(null);
+    const [cloudId, setCloudId] = useState<string | null>(null);
+    const [syncing, setSyncing] = useState(false);
 
     // Form fields
     const [nome, setNome] = useState('');
@@ -82,6 +85,7 @@ export default function AddItemScreen() {
             const listInfo = await getListById(listId);
             if (listInfo) {
                 setListName(listInfo.nome);
+                setCloudId(listInfo.cloudId || null);
             }
             // Load items
             const dados = await getItemsByList(listId);
@@ -95,6 +99,21 @@ export default function AddItemScreen() {
     useEffect(() => {
         carregarDadosDaLista();
     }, [listId]);
+
+    const handleSyncList = async () => {
+        try {
+            setSyncing(true);
+            const newCloudId = await syncListToCloud(listId);
+            setCloudId(newCloudId);
+            Alert.alert("Sucesso", "Lista sincronizada com a nuvem!");
+            carregarDadosDaLista();
+        } catch (error: any) {
+            console.error("Erro ao sincronizar lista:", error);
+            Alert.alert("Erro de Sincronização", error.message || "Erro desconhecido.");
+        } finally {
+            setSyncing(false);
+        }
+    };
 
     // OCR Parser Logic
     const parseOCRResult = (ocrResult: any) => {
@@ -164,20 +183,7 @@ export default function AddItemScreen() {
         }
 
         // 2. EXTRACT PRODUCT NAME
-        // Typical words in browser interface, google searches, or price tag labels that are not the product name
-        const ignoreWords = [
-            "oferta", "r$", "unid", "unidade", "litro", "gôndola", "medida", 
-            "compartilhar", "salvar", "acessar", "imagem", "imagens", "direitos", 
-            "autorais", "saiba", "mais", "visual", "super", "perfis", "datacaixa", 
-            "google", "pesquisa", "buscar", "pesquisar", "lote", "validade", 
-            "fabricação", "fab", "val", "código", "barras", "ean", "produto", 
-            "total", "subtotal", "preço", "valor", "site", "web", "internet", 
-            "http", "https", "www", "canal", "channel", "ofertas", "datacabxa",
-            "detalhe", "etiqueta", "etiquetas", "porta", "perfil", "gôndolas",
-            "compartilhe", "de", "com", "por", "para"
-        ];
-
-        // Lines containing these symbols are typical noise (e.g. coordinates, search queries)
+        // Lines containing these symbols are typical browser/URL noise
         const noiseSymbols = ["°c", "&", "?", "=", "|", "<", ">", "@", "channel="];
 
         const isCandidate = (line: string) => {
@@ -195,16 +201,36 @@ export default function AddItemScreen() {
             // Must not contain noise symbols
             if (noiseSymbols.some(sym => lower.includes(sym))) return false;
             
-            // Must not be an ignore word exactly
-            if (ignoreWords.includes(lower)) return false;
-            
-            // Should not start with generic metadata or match common ignore word phrases
-            const words = lower.split(/\s+/);
-            if (words.length > 0 && ignoreWords.includes(words[0])) {
-                if (words.length > 1 && ["de", "com", "por", "para"].includes(words[1])) {
-                    return false;
+            // Filter alphanumeric noise codes / barcode serials: e.g. "O76963T" or "3ac4ce01"
+            const cleanLine = lower.replace(/[\.,\-\/]/g, ""); // strip dots/hyphens
+            const words = cleanLine.split(/\s+/);
+            for (const word of words) {
+                const digitCount = (word.match(/\d/g) || []).length;
+                const letterCount = (word.match(/[a-zA-Z]/g) || []).length;
+                if (digitCount > 0 && letterCount > 0) {
+                    const isSize = /^\d+(?:ml|g|kg|l|oz|un|x)$/i.test(word);
+                    if (!isSize) {
+                        return false; // Alphanumeric noise / serial code
+                    }
                 }
             }
+
+            // Major noise words that should cause the entire line to be discarded
+            const noiseWords = [
+                "oferta", "unid", "unidade", "compartilhar", "salvar", "acessar", 
+                "imagem", "imagens", "direitos", "autorais", "saiba", "mais", 
+                "visual", "super", "perfis", "datacaixa", "datacabxa", "google", 
+                "pesquisa", "buscar", "pesquisar", "lote", "validade", "código", 
+                "barras", "ean", "total", "subtotal", "site", "web", "internet", 
+                "http", "https", "www", "canal", "channel", "ofertas", "etiqueta", 
+                "etiquetas", "porta", "perfil", "gôndolas", "gôndola", "sujeitas", 
+                "sujeitasa", "autorais", "medida", "litro", "litros", "compartilhar",
+                "salvar", "acessar", "acessar >", "<compartilhar", "compartilhar"
+            ];
+            
+            const wordsList = lower.split(/[\s\|\-\,\.\:\!\?\/]+/);
+            const hasNoiseWord = wordsList.some(w => noiseWords.includes(w));
+            if (hasNoiseWord) return false;
 
             return true;
         };
@@ -425,13 +451,24 @@ export default function AddItemScreen() {
                         {itens.length} {itens.length === 1 ? "item" : "itens"}
                     </Text>
                 </View>
-                <View style={{ width: 44 }} />
+                {syncing ? (
+                    <ActivityIndicator size="small" color="#74C69D" style={{ width: 44, height: 44 }} />
+                ) : (
+                    <TouchableOpacity
+                        style={styles.backBtn}
+                        onPress={handleSyncList}
+                        activeOpacity={0.7}
+                    >
+                        <Feather name={cloudId ? "cloud" : "cloud-lightning"} size={20} color="#74C69D" />
+                    </TouchableOpacity>
+                )}
             </View>
 
             {/* List Body */}
             <KeyboardAvoidingView
                 style={{ flex: 1 }}
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 80}
             >
                 <FlatList
                     data={itens}
